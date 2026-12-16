@@ -1,0 +1,177 @@
+name: verify-digest
+
+# Every image the cluster would run (deploy/app, deploy/policy, deploy/flux-system,
+# deploy/monitoring, deploy/alerts, rendered by kustomize) must be pinned by digest. The app image must
+# carry provenance and SBOM attestations signed by this repository's app.yml workflow on
+# main; the Flux controllers must come from ghcr.io/fluxcd; the monitoring chart and
+# every image in its values are pinned by digest (the gitops job then checks the
+# running pods, and the digest-only policy rejects any that are not). Runs on every pull request, so it can be a required check;
+# on pull requests that change the digest it is the gate before Flux deploys it.
+
+on:
+  pull_request:
+  # After a merge, as an alarm: a pull request can edit this workflow too, so the
+  # version on main re-checks what actually landed.
+  push:
+    branches: [main]
+    paths: ["deploy/**"]
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: verify-digest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-digest:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Flux applies five trees with these rules for every "image:" field:
+      #   deploy/app          only this repository's image, by digest (attested below)
+      #   deploy/policy       no workloads at all
+      #   deploy/alerts       no workloads at all
+      #   deploy/flux-system  only the Flux controllers from ghcr.io/fluxcd, by digest
+      #   deploy/monitoring   no image strings; the chart by digest, every image map in
+      #                       the HelmRelease values with a digest
+      - name: Images Flux would run
+        id: images
+        run: |
+          # String values only: CRD schemas also have "image" properties.
+          img_of() {
+            kubectl kustomize "$1" \
+              | yq -N -r '.. | select(tag == "!!map" and has("image")) | .image | select(tag == "!!str")' \
+              | grep -vxE -- '---|' | sort -u || true
+          }
+          bad=0
+          err() { echo "::error file=$1/kustomization.yaml::$2"; bad=1; }
+
+          app=$(img_of deploy/app)
+          [[ -n "$app" ]] || err deploy/app "no images found"
+          while read -r img; do
+            [[ -z "$img" || "$img" =~ ^ghcr\.io/${REPO,,}@sha256:[0-9a-f]{64}$ ]] \
+              || err deploy/app "not this repository's image by digest: $img"
+          done <<<"$app"
+
+          policy=$(img_of deploy/policy)
+          [[ -z "$policy" ]] || err deploy/policy "must not run workloads: $policy"
+
+          # Alert rules and monitors only (the monitoring workflow checks their content).
+          alerts=$(img_of deploy/alerts)
+          [[ -z "$alerts" ]] || err deploy/alerts "must not run workloads: $alerts"
+
+          flux=$(img_of deploy/flux-system)
+          while read -r img; do
+            [[ "$img" =~ ^ghcr\.io/fluxcd/(source|kustomize|helm)-controller(:[^@]+)?@sha256:[0-9a-f]{64}$ ]] \
+              || err deploy/flux-system "not a Flux controller by digest: $img"
+          done <<<"$flux"
+
+          mon_render=$(kubectl kustomize deploy/monitoring)
+          kinds=$(yq -r '.kind' <<<"$mon_render" | grep -vx -- '---' | sort -u | tr '\n' ' ')
+          [[ "$kinds" == "HelmRelease OCIRepository " ]] || err deploy/monitoring "unexpected kinds: $kinds"
+          url=$(yq -r 'select(.kind == "OCIRepository") | .spec.url' <<<"$mon_render")
+          [[ "$url" == oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack ]] \
+            || err deploy/monitoring "chart not from prometheus-community: $url"
+          ref=$(yq -r 'select(.kind == "HelmRelease") | .spec.chartRef.kind + "/" + .spec.chartRef.name' <<<"$mon_render")
+          [[ "$ref" == OCIRepository/kube-prometheus-stack ]] || err deploy/monitoring "HelmRelease chart from $ref"
+          rw=$(yq -r 'select(.kind == "HelmRelease") | .spec.values | .. | select(tag == "!!map" and has("extraHostVolumeMounts"))
+                | .extraHostVolumeMounts[] | select(.readOnly != true) | .hostPath' <<<"$mon_render")
+          [[ -z "$rw" ]] || err deploy/monitoring "writable host mount: $rw"
+          # helm-controller installs as cluster-admin, so what the HelmRelease may say is
+          # limited here: known spec fields only, no extra manifests, no other host mounts.
+          spec_keys=$(yq -r 'select(.kind == "HelmRelease") | .spec | keys | .[]' <<<"$mon_render" | sort | tr '\n' ' ')
+          [[ "$spec_keys" == "chartRef install interval releaseName upgrade values " ]] \
+            || err deploy/monitoring "HelmRelease spec fields: $spec_keys"
+          extra=$(yq -r 'select(.kind == "HelmRelease") | .spec.values | .. | select(tag == "!!map") | keys | .[]
+                  | select(. == "extraManifests" or . == "extraVolumes" or . == "extraVolumeMounts"
+                           or . == "sidecarHostVolumeMounts" or . == "hostRootFsMount"
+                           or . == "additionalServiceMonitors" or . == "additionalPodMonitors"
+                           or . == "additionalScrapeConfigs" or . == "additionalScrapeConfigsSecret"
+                           or . == "additionalAlertManagerConfigs" or . == "additionalAlertManagerConfigsSecret"
+                           or . == "additionalRulesForClusterRole")' <<<"$mon_render" | sort -u | tr '\n' ' ')
+          [[ -z "$extra" ]] || err deploy/monitoring "values not allowed here: $extra"
+          mon=$(img_of deploy/monitoring)
+          [[ -z "$mon" ]] || err deploy/monitoring "image strings outside the HelmRelease values: $mon"
+          chart=$(yq -r 'select(.kind == "OCIRepository") | .spec.ref.digest // ""' <<<"$mon_render")
+          [[ "$chart" =~ ^sha256:[0-9a-f]{64}$ ]] || err deploy/monitoring "chart not pinned by digest: ${chart:-none}"
+          # The chart's "sha" fields take the bare hex digest, node-exporter's "digest"
+          # the sha256: form ("-" when absent). Any image map with neither is an error.
+          images_of_values() {
+            yq -N -r 'select(.kind == "HelmRelease") | .spec.values | ..
+              | select(tag == "!!map" and (has("image") or has("thanosImage"))) | (.image, .thanosImage) | select(tag == "!!map")
+              | (path | join(".")) + " " + ((.sha // "-") | tostring) + " " + ((.digest // "-") | tostring)' <<<"$mon_render"
+          }
+          pinned=0
+          while read -r where sha digest; do
+            [[ -z "$where" ]] && continue
+            if [[ "$sha" =~ ^[0-9a-f]{64}$ || "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              pinned=$((pinned + 1))
+            else
+              err deploy/monitoring "image not pinned by digest: $where"
+            fi
+          done < <(images_of_values)
+          (( pinned >= 9 )) || err deploy/monitoring "expected at least 9 pinned images, found $pinned"
+
+          [[ $bad -eq 0 ]] || exit 1
+          printf '%s\n' "$app" > "$RUNNER_TEMP/images.txt"
+          { echo "### Flux controllers"; printf -- '- `%s`\n' $flux
+            echo "### Monitoring"; echo "- chart \`$chart\`, $pinned images pinned in the HelmRelease values"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          base_digest=$(git show "origin/${GITHUB_BASE_REF:-main}:deploy/app/kustomization.yaml" 2>/dev/null \
+                        | yq -r '.images[].digest // ""' | sort -u | tr '\n' ' ')
+          head_digest=$(yq -r '.images[].digest // ""' deploy/app/kustomization.yaml | sort -u | tr '\n' ' ')
+          if [[ "$base_digest" != "$head_digest" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          REPO: ${{ github.repository }}
+
+      - name: gh attestation verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CHANGED: ${{ steps.images.outputs.changed }}
+        run: |
+          {
+            echo "## Deployed images"
+            [[ "$CHANGED" == "true" ]] && echo "This pull request **changes the digest**."
+            echo
+            echo "| Image | Provenance | SBOM |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          # Signed by app.yml (not any workflow in the repo) from main (not a branch).
+          signer="$REPO/.github/workflows/app.yml"
+          while read -r img; do
+            row="| \`$img\` |"
+            for pt in https://slsa.dev/provenance/v1 https://cyclonedx.org/bom; do
+              echo "::group::gh attestation verify oci://$img ($pt)"
+              if gh attestation verify "oci://$img" --repo "$REPO" \
+                   --signer-workflow "$signer" --source-ref refs/heads/main \
+                   --deny-self-hosted-runners \
+                   --predicate-type "$pt"; then
+                row+=" ✅ |"
+              else
+                row+=" ❌ |"; failed=1
+              fi
+              echo "::endgroup::"
+            done
+            echo "$row" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/images.txt"
+          exit "$failed"

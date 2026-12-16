@@ -1,0 +1,12 @@
+# Cluster-level objects, applied by the Flux Kustomization "policy" before "app" and
+# "monitoring": the digest-only and ClusterIP-only admission policies, the namespaces
+# app, monitoring and monitoring-node with their security labels, and the narrow
+# identities the Kustomizations "app" and "monitoring" run as.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - digest-only.yaml
+  - clusterip-only.yaml
+  - ../namespaces
+  - app-reconciler.yaml
+  - monitoring-reconciler.yaml

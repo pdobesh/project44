@@ -1,0 +1,76 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+# Any tfvars (they hold the budget e-mail); *.tfvars.example stays tracked.
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+# CLI config can hold a registry or HCP token.
+.terraformrc
+terraform.rc
+# Backend settings name the state bucket.
+*.tfbackend
+backend*.hcl
+
+# Plans, also as JSON: they hold every value, sensitive ones included.
+tfplan
+plan.txt
+*.plan
+plan.out
+*.tfplan.json
+plan*.json
+tfplan*.json
+
+# Bootstrap output with the account ID and bucket names
+*gh_commands*
+
+# Credentials and keys: never in a public repo
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_*
+credentials*
+kubeconfig*
+*.kubeconfig
+k3s.yaml
+.kube/
+.aws/
+
+# Database dumps hold the application's data: they live only in the backup bucket.
+*.sql
+*.sql.gz
+*.dump
+*.pgdump
+*.backup
+# Password files, should one ever be written by hand.
+*.pw
+
+# Claude Code: agents and settings.json are shared, local settings are not
+.claude/settings.local.json
+
+# Local artifacts
+sbom*.json
+*.log
+# Redacted drill evidence is committed even when a file ends in .log
+!results/evidence/**/*.log
+
+# Raw drill output before redaction (tools/drill.py writes redacted copies to results/evidence/)
+results/raw/

@@ -1,0 +1,162 @@
+#!/bin/bash
+# Node bootstrap, run once by cloud-init on first boot. No secrets here: user_data is
+# readable by anyone with ec2:DescribeInstanceAttribute.
+# Log: /var/log/project44-bootstrap.log
+set -euo pipefail
+exec > >(tee -a /var/log/project44-bootstrap.log) 2>&1
+echo "bootstrap start $(date -Is)"
+
+fetch() { curl -fsSL --proto '=https' --tlsv1.2 --retry 10 --retry-all-errors --retry-delay 3 -o "$1" "$2"; }
+
+# ---------------------------------------------------------------- OS
+# Security updates from the newest AL2023 release; replacing the node is the
+# way to get later ones (it rebuilds from git in minutes).
+dnf -y upgrade --releasever=latest
+# jq: the drill and evidence scripts print JSON lines; lsof: the disk-full drill.
+dnf -y install jq lsof
+
+# Kernel settings k3s expects with protect-kernel-defaults (it refuses to change them).
+cat > /etc/sysctl.d/90-kubelet.conf <<'EOF'
+vm.panic_on_oom = 0
+vm.overcommit_memory = 1
+kernel.panic = 10
+kernel.panic_on_oops = 1
+EOF
+sysctl --system >/dev/null
+
+# ---------------------------------------------------------------- k3s
+# Pinned release, binary and install script both checked against SHA256.
+K3S_VERSION='${k3s_version}'
+fetch /usr/local/bin/k3s \
+  "https://github.com/k3s-io/k3s/releases/download/${replace(k3s_version, "+", "%2B")}/k3s"
+echo '${k3s_sha256}  /usr/local/bin/k3s' | sha256sum -c -
+chmod 0755 /usr/local/bin/k3s
+
+fetch /root/k3s-install.sh \
+  "https://raw.githubusercontent.com/k3s-io/k3s/${k3s_install_commit}/install.sh"
+echo '${k3s_install_sha256}  /root/k3s-install.sh' | sha256sum -c -
+
+mkdir -p /etc/rancher/k3s /var/lib/rancher/k3s/server/logs
+
+# node-exporter's textfile collector reads *.prom files from here (mounted read-only
+# at /host/textfile). Only root writes: drills and Brief 4 put their metrics here.
+install -d -m 0755 -o root -g root /var/lib/node_exporter/textfile
+
+# Pod Security for namespaces without their own labels: enforce baseline,
+# warn and audit on restricted. Namespace "app" enforces restricted itself.
+cat > /etc/rancher/k3s/psa.yaml <<'EOF'
+apiVersion: apiserver.config.k8s.io/v1
+kind: AdmissionConfiguration
+plugins:
+  - name: PodSecurity
+    configuration:
+      apiVersion: pod-security.admission.config.k8s.io/v1
+      kind: PodSecurityConfiguration
+      defaults:
+        enforce: baseline
+        enforce-version: latest
+        audit: restricted
+        audit-version: latest
+        warn: restricted
+        warn-version: latest
+      exemptions:
+        namespaces: [kube-system]
+EOF
+
+# API audit log: who changed what (metadata only, no request bodies or secrets).
+cat > /etc/rancher/k3s/audit-policy.yaml <<'EOF'
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+rules:
+  - level: None
+    verbs: [get, list, watch]
+  - level: None
+    users: ["system:kube-proxy"]
+  - level: Metadata
+EOF
+
+cat > /etc/rancher/k3s/config.yaml <<'EOF'
+write-kubeconfig-mode: "0600"
+node-name: project44-node
+# Nothing is exposed: no ingress controller, no service load balancer.
+disable:
+  - traefik
+  - servicelb
+secrets-encryption: true
+# Pod network outside the VPC (10.42.0.0/16, infra/bootstrap/network.tf). The k3s
+# default 10.42.0.0/16 overlaps it: a pod got 10.42.0.2, the VPC DNS resolver, and
+# the node's DNS went to that pod. Services keep the default 10.43.0.0/16.
+cluster-cidr: 10.244.0.0/16
+protect-kernel-defaults: true
+kube-apiserver-arg:
+  - admission-control-config-file=/etc/rancher/k3s/psa.yaml
+  - audit-policy-file=/etc/rancher/k3s/audit-policy.yaml
+  - audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
+  - audit-log-maxage=7
+  - audit-log-maxbackup=3
+  - audit-log-maxsize=50
+EOF
+
+INSTALL_K3S_SKIP_DOWNLOAD=true \
+INSTALL_K3S_VERSION="$K3S_VERSION" \
+INSTALL_K3S_SKIP_SELINUX_RPM=true \
+INSTALL_K3S_SELINUX_WARN=true \
+  sh /root/k3s-install.sh
+
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+for _ in $(seq 1 60); do
+  k3s kubectl get node project44-node >/dev/null 2>&1 && break
+  sleep 5
+done
+k3s kubectl wait --for=condition=Ready node/project44-node --timeout=300s
+
+# ---------------------------------------------------------------- flux
+# Flux comes from deploy/flux-system of this public repository at the pinned commit
+# ${git_commit} (the run that started the node); Flux then keeps syncing branch
+# ${git_branch}. No credentials: Flux only reads git.
+SRC=/root/project44-src
+rm -rf "$SRC" && mkdir -p "$SRC"
+fetch /root/project44-src.tar.gz \
+  "https://codeload.github.com/${git_repository}/tar.gz/${git_commit}"
+tar -xzf /root/project44-src.tar.gz -C "$SRC" --strip-components=1 \
+  --wildcards '*/deploy/flux-system/*' '*/tools/flux-install.sh' '*/node/*' '*/drills/*'
+KUBECTL="k3s kubectl" bash "$SRC/tools/flux-install.sh" "$SRC"
+
+# ---------------------------------------------------------------- drill scripts
+# The SSM documents <project>-rl-drill and -rl-evidence run /opt/rl/node/*.sh as root,
+# from this same commit. Owned by root, writable by root only.
+rm -rf /opt/rl
+install -d -m 0755 -o root -g root /opt/rl
+cp -R "$SRC/node" "$SRC/drills" /opt/rl/
+chown -R root:root /opt/rl
+chmod -R u=rwX,go=rX /opt/rl
+find /opt/rl -name '*.sh' -exec chmod 0755 {} +
+echo "drill scripts installed in /opt/rl at ${git_commit}"
+
+# ---------------------------------------------------------------- grafana admin
+# A random password, generated here and stored only in the cluster: never in git,
+# user_data or this log. Read it with
+#   k3s kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d
+# The namespace comes from Flux (Kustomization "policy"); Grafana waits for the Secret.
+for _ in $(seq 1 120); do
+  k3s kubectl get namespace monitoring >/dev/null 2>&1 && break
+  sleep 5
+done
+if ! k3s kubectl -n monitoring get secret grafana-admin >/dev/null 2>&1; then
+  ( umask 077
+    k3s kubectl -n monitoring create secret generic grafana-admin \
+      --from-literal=admin-user=admin \
+      --from-file=admin-password=<(openssl rand -base64 24 | tr -d '\n') >/dev/null ) \
+    && echo "grafana-admin secret created" \
+    || echo "grafana-admin secret NOT created (namespace monitoring missing?)"
+fi
+
+# Wait (for the log only) until Flux has applied the app and monitoring; the node is
+# usable anyway.
+k3s kubectl -n flux-system wait kustomization/app --for=condition=Ready --timeout=600s \
+  || k3s kubectl -n flux-system get gitrepository,kustomization
+k3s kubectl -n flux-system wait kustomization/monitoring --for=condition=Ready --timeout=900s \
+  || k3s kubectl -n flux-system get kustomization,helmrelease -A
+
+echo "bootstrap done $(date -Is)"

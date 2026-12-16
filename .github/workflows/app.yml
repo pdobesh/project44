@@ -1,0 +1,311 @@
+name: app
+
+# Pull requests: test, build, scan, SBOM, deploy to kind, smoke test. Nothing is published.
+# Push to main (app changes): the same, then push the exact scanned image to GHCR
+# by digest and attest provenance and SBOM.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    # Only changes to the image publish a new one. A digest bump (deploy/app/) must
+    # not, or every deployment would produce yet another image.
+    paths:
+      - "app/**"
+      - ".github/workflows/app.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# Explicit "bash" means "bash --noprofile --norc -eo pipefail {0}": without it a failing
+# command piped into tee (the Trivy gate) would not fail the step.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LOCAL_IMAGE: project44:ci
+  # Trivy is installed from a pinned, immutable release and checked against its SHA256
+  # (not via trivy-action / setup-trivy, whose tags were hijacked in March 2026).
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install
+        working-directory: app
+        run: |
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install --require-hashes -r requirements-dev.txt
+      - name: pytest
+        working-directory: app
+        run: python -m pytest
+
+      - name: pytest (tools)
+        run: python -m pytest -q -p no:cacheprovider tools/tests
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    # Read-only: the scanner and the cluster test never hold a token that can write.
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+      sbom_sha256: ${{ steps.sbom.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # BuildKit assembles the image bytes: pin it by digest, not by moving tag.
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - name: Build (OCI archive)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          # No extra public .dockerbuild record artifact; the job summary is enough.
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: app
+          push: false
+          # GitHub attestations replace BuildKit's own; keep the manifest a single image.
+          provenance: false
+          sbom: false
+          build-args: APP_VERSION=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=project44
+          tags: ${{ env.LOCAL_IMAGE }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
+
+      - name: Image digest
+        id: digest
+        run: |
+          digest=$(tar -xOf "$RUNNER_TEMP/image.tar" index.json | jq -r '.manifests[0].digest')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "bad digest: $digest"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Built image digest: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # Hand the archive to the publish job now, before any third-party tool (Trivy, kind,
+      # kubectl) runs in this job. publish re-checks the digest before pushing anyway.
+      - name: Upload image archive
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ github.sha }}
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Load into Docker
+        run: skopeo copy "oci-archive:$RUNNER_TEMP/image.tar" "docker-daemon:$LOCAL_IMAGE"
+
+      - name: Install Trivy ${{ env.TRIVY_VERSION }}
+        run: |
+          f="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$f" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$f"
+          echo "$TRIVY_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Check allow-list entries have a reason and an expiry
+        run: |
+          # Separate assignment, so a yq failure (bad YAML) fails the step instead of
+          # silently producing an empty list.
+          bad=""
+          bad=$(yq -r '(.vulnerabilities // [])[]
+                       | select((.statement // "") == "" or (.expired_at // "") == "")
+                       | .id' app/.trivyignore.yaml) || { echo "::error::cannot parse allow-list"; exit 1; }
+          if [[ -n "$bad" ]]; then
+            echo "::error file=app/.trivyignore.yaml::entries without statement or expired_at: $bad"
+            exit 1
+          fi
+          echo "Allow-list: $(yq '(.vulnerabilities // []) | length' app/.trivyignore.yaml) entries"
+
+      # Trivy reads an OCI layout directory (or a docker-save tar), not an OCI tar.
+      # Scan the same bytes that get pushed: unpack the archive, do not re-export.
+      - name: Unpack OCI layout for scanning
+        run: |
+          mkdir -p "$RUNNER_TEMP/oci"
+          tar -xf "$RUNNER_TEMP/image.tar" -C "$RUNNER_TEMP/oci"
+
+      - name: Trivy scan (fail on HIGH, CRITICAL)
+        run: |
+          trivy image --input "$RUNNER_TEMP/oci" \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignorefile app/.trivyignore.yaml \
+            --exit-code 1 \
+            --format table | tee "$RUNNER_TEMP/trivy.txt"
+
+      - name: Scan report to summary
+        if: always()
+        run: |
+          [[ -f "$RUNNER_TEMP/trivy.txt" ]] || exit 0
+          { echo "### Trivy (HIGH, CRITICAL)"; echo '```'; cat "$RUNNER_TEMP/trivy.txt"; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: SBOM (CycloneDX)
+        id: sbom
+        run: |
+          trivy image --input "$RUNNER_TEMP/oci" \
+            --format cyclonedx --output "$RUNNER_TEMP/sbom.cdx.json"
+          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' \
+            "$RUNNER_TEMP/sbom.cdx.json" >/dev/null
+          echo "SBOM components: $(jq '.components | length' "$RUNNER_TEMP/sbom.cdx.json")" \
+            >> "$GITHUB_STEP_SUMMARY"
+          # publish re-checks this before attesting, so a later step cannot swap the file.
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/sbom.cdx.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.sha }}
+          path: ${{ runner.temp }}/sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Create kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: ci
+
+      - name: Admission policy (digest-only)
+        run: |
+          kubectl apply -f deploy/policy/digest-only.yaml
+          bash tools/ci-policy.sh "$RUNNER_TEMP/policy-rejection.txt"
+          { echo "### Tag-only pod in a digest-only namespace"; echo '```';
+            cat "$RUNNER_TEMP/policy-rejection.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Deploy to kind (image from this run, not from a registry)
+        run: |
+          kind load docker-image "$LOCAL_IMAGE" --name ci
+          kubectl apply -k deploy/app-ci
+
+      - name: Smoke test
+        run: bash tools/ci-smoke.sh "$GITHUB_SHA"
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl get all,events -n app || true
+          kubectl -n app describe pods || true
+          kubectl -n app logs -l app.kubernetes.io/name=app --tail=100 || true
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      # Exact names, not a pattern: nothing else uploaded in the run can slip in.
+      - name: Download image archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-${{ github.sha }}
+          path: ${{ runner.temp }}/in
+
+      - name: Download SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-${{ github.sha }}
+          path: ${{ runner.temp }}/in
+
+      - name: Check SBOM is the one generated from the scanned image
+        env:
+          EXPECTED: ${{ needs.build.outputs.sbom_sha256 }}
+        run: |
+          got=$(sha256sum "$RUNNER_TEMP/in/sbom.cdx.json" | cut -d' ' -f1)
+          [[ -n "$EXPECTED" && "$got" == "$EXPECTED" ]] || { echo "SBOM sha256 $got != $EXPECTED"; exit 1; }
+
+      - name: Image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Push to GHCR by digest
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Check before pushing anything: the archive must be the scanned, tested image.
+          got="sha256:$(skopeo inspect --raw "oci-archive:$RUNNER_TEMP/in/image.tar" | sha256sum | cut -d' ' -f1)"
+          [[ "$got" == "$DIGEST" ]] || { echo "archive digest $got != built $DIGEST"; exit 1; }
+          # One login in ~/.docker/config.json serves skopeo (falls back to it) and the
+          # attest actions (push-to-registry reads only the Docker config).
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tag="sha-${GITHUB_SHA::12}"
+          # --preserve-digests: fail rather than push anything but the scanned manifest.
+          skopeo copy --preserve-digests --digestfile "$RUNNER_TEMP/pushed" \
+            "oci-archive:$RUNNER_TEMP/in/image.tar" "docker://$IMAGE:$tag"
+          pushed=$(cat "$RUNNER_TEMP/pushed")
+          [[ "$pushed" == "$DIGEST" ]] || { echo "digest mismatch: $pushed != $DIGEST"; exit 1; }
+          # Moving convenience tag for humans; deployments never use it.
+          skopeo copy --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:main"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+
+      - name: Attest SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          sbom-path: ${{ runner.temp }}/in/sbom.cdx.json
+          push-to-registry: true
+
+      - name: Registry logout
+        if: always()
+        run: docker logout ghcr.io
+
+      - name: Summary
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Published image
+
+          | | |
+          |---|---|
+          | Image | \`$IMAGE\` |
+          | Digest | \`$DIGEST\` |
+          | Commit | \`$GITHUB_SHA\` |
+
+          Deploy it (owner, on a branch, then open a pull request):
+
+          \`\`\`
+          python tools/bump_digest.py $DIGEST --verify
+          \`\`\`
+
+          Verify it (signed by app.yml on main, not just by any workflow of the repo):
+
+          \`\`\`
+          gh attestation verify oci://$IMAGE@$DIGEST --repo $GITHUB_REPOSITORY \\
+            --signer-workflow $GITHUB_REPOSITORY/.github/workflows/app.yml --source-ref refs/heads/main
+          \`\`\`
+          EOF

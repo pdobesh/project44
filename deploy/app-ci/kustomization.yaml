@@ -1,0 +1,38 @@
+# CI only: the image built in the same workflow run, loaded into kind, not pulled.
+# Everything else (namespace with Pod Security "restricted", probes, limits,
+# securityContext) comes unchanged from deploy/app.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../namespaces
+  - ../app
+patches:
+  - target:
+      kind: Deployment
+      name: app
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/image
+        value: project44:ci
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+  # loadgen runs the same script with the image under test.
+  - target:
+      kind: Deployment
+      name: loadgen
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/image
+        value: project44:ci
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+  # A tag-only local image cannot satisfy the digest policy, so this namespace
+  # is not selected by it. The policy itself is tested separately.
+  - target:
+      kind: Namespace
+      name: app
+    patch: |
+      - op: remove
+        path: /metadata/labels/policy~1digest-only

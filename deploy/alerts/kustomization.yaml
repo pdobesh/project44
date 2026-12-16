@@ -1,0 +1,9 @@
+# Alert rules and scrape targets, applied by the Flux Kustomization "alerts" after
+# "monitoring": their kinds (PrometheusRule, ServiceMonitor, PodMonitor) are CRDs that
+# the kube-prometheus-stack chart installs. The "monitoring" workflow limits what may
+# be here: these three kinds in namespace monitoring, monitors for namespace app only.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - rules.yaml
+  - monitors.yaml

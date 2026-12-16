@@ -1,0 +1,10 @@
+diff --git a/deploy/app/service.yaml b/deploy/app/service.yaml
+index 1cbd7aa..e89738e 100644
+--- a/deploy/app/service.yaml
++++ b/deploy/app/service.yaml
+@@ -11,4 +11,4 @@ spec:
+   ports:
+     - name: http
+       port: 80
+-      targetPort: http
++      targetPort: 8081

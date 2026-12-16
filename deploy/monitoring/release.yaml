@@ -1,0 +1,189 @@
+# kube-prometheus-stack: Prometheus, Alertmanager, Grafana, the Prometheus operator,
+# kube-state-metrics and node-exporter. Sized for one 8 GiB node; nothing is exposed
+# (every Service is ClusterIP; use port-forward through Session Manager).
+#
+# Every image is pinned by digest (sha / digest below): node-exporter runs with
+# hostNetwork, hostPID and the host's filesystem, so a moved tag would be root on the
+# node. The namespaces' digest-only policy rejects any pod that is not pinned.
+# The chart's `sha` fields take the hex digest without "sha256:" (the chart adds it);
+# node-exporter's `digest` takes it with the prefix.
+# To upgrade: new chart tag and digest in source.yaml, then the tags and digests here.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kube-prometheus-stack
+  namespace: monitoring
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: kube-prometheus-stack
+  # Short name: the chart derives object names from it.
+  releaseName: kps
+  install:
+    crds: CreateReplace
+    timeout: 10m
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    timeout: 10m
+    remediation:
+      retries: 3
+      remediateLastFailure: true
+  values:
+    fullnameOverride: kps
+
+    # Components k3s runs inside its single binary (or not at all): no endpoints to
+    # scrape, so their targets and alerts would only be noise.
+    kubeEtcd: {enabled: false}
+    kubeControllerManager: {enabled: false}
+    kubeScheduler: {enabled: false}
+    kubeProxy: {enabled: false}
+    windowsMonitoring: {enabled: false}
+
+    defaultRules:
+      disabled:
+        # Replaced in deploy/alerts by our own rule (for: 1m, runbook_url).
+        TargetDown: true
+
+    prometheusOperator:
+      # No validating webhook and no certificate Job: rules are checked by promtool in
+      # CI, and an invalid rule fails the Flux Kustomization.
+      admissionWebhooks: {enabled: false}
+      tls: {enabled: false}
+      image:
+        tag: v0.95.2
+        sha: 7986c2afa118c9dea07d01c5e1a29555824582e92f6ee8607591d1a7178acf29
+      # Not run (no Thanos component), but the operator would use it for one: pinned too.
+      thanosImage:
+        tag: v0.42.5
+        sha: 0a546b98a8dd47735456ab389983675ee363d68127e334937a9fceeea10da5e7
+      prometheusConfigReloader:
+        image:
+          tag: v0.95.2
+          sha: cc74ddedad4ab1c49446971f6d51302ad4303d8660a2018af925c7f62c114304
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {memory: 64Mi}
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {memory: 256Mi}
+
+    prometheus:
+      prometheusSpec:
+        image:
+          tag: v3.17.0-distroless
+          sha: 733d21052814f68f8d65a336342f7f6e946a9c0575cf5a61da8a5f81dec9dba7
+        retention: 2d
+        retentionSize: 3GB
+        # Select every rule and monitor in the cluster, not only the chart's own.
+        ruleSelectorNilUsesHelmValues: false
+        serviceMonitorSelectorNilUsesHelmValues: false
+        podMonitorSelectorNilUsesHelmValues: false
+        probeSelectorNilUsesHelmValues: false
+        scrapeConfigSelectorNilUsesHelmValues: false
+        resources:
+          requests: {cpu: 100m, memory: 400Mi}
+          limits: {memory: 1Gi}
+        # Default StorageClass: local-path on k3s, standard (also local-path) in kind.
+        storageSpec:
+          volumeClaimTemplate:
+            spec:
+              accessModes: [ReadWriteOnce]
+              resources:
+                requests: {storage: 5Gi}
+
+    alertmanager:
+      # D1: no receiver yet (the chart's default route goes to "null"). drill.py reads
+      # alerts from the Alertmanager API; Brief 4 adds a receiver the owner sees.
+      alertmanagerSpec:
+        image:
+          tag: v0.35.1-distroless
+          sha: 5d57a25a99ac084a36319709404298a93cfe6f04b676724828457059aeb82983
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {memory: 128Mi}
+
+    grafana:
+      # Admin credentials from the Secret grafana-admin, created on the node by
+      # user_data from openssl rand: never in git, user_data or a log. The chart's
+      # default password is public.
+      admin:
+        existingSecret: grafana-admin
+      # Role instead of ClusterRole; the sidecars look for dashboards and
+      # datasources in namespace monitoring only (the chart's default is ALL).
+      rbac:
+        namespaced: true
+      sidecar:
+        image:
+          tag: 2.14.3
+          sha: 52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880
+        dashboards:
+          searchNamespace: null
+        datasources:
+          searchNamespace: null
+      image:
+        tag: 13.4.0-distroless
+        sha: c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c
+      testFramework: {enabled: false}
+      resources:
+        requests: {cpu: 50m, memory: 128Mi}
+        limits: {memory: 384Mi}
+
+    kube-state-metrics:
+      # The chart's default collectors without secrets and configmaps: listing them
+      # returns their data, so the ClusterRole would read every Secret in the cluster.
+      collectors:
+        - certificatesigningrequests
+        - cronjobs
+        - daemonsets
+        - deployments
+        - endpointslices
+        - horizontalpodautoscalers
+        - ingresses
+        - jobs
+        - leases
+        - limitranges
+        - mutatingwebhookconfigurations
+        - namespaces
+        - networkpolicies
+        - nodes
+        - persistentvolumeclaims
+        - persistentvolumes
+        - poddisruptionbudgets
+        - pods
+        - replicasets
+        - replicationcontrollers
+        - resourcequotas
+        - services
+        - statefulsets
+        - storageclasses
+        - validatingwebhookconfigurations
+        - volumeattachments
+      image:
+        tag: v2.21.0
+        sha: f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+      resources:
+        requests: {cpu: 10m, memory: 64Mi}
+        limits: {memory: 256Mi}
+
+    prometheus-node-exporter:
+      # Alone in the privileged namespace (deploy/namespaces/monitoring.yaml).
+      namespaceOverride: monitoring-node
+      image:
+        tag: v1.13.1 # the chart appends -distroless
+        digest: sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3
+      # Textfile collector: files written to /var/lib/node_exporter/textfile on the node
+      # (drills, Brief 4) become metrics. Mounted read-only.
+      extraArgs:
+        - --collector.textfile.directory=/host/textfile
+      extraHostVolumeMounts:
+        - name: textfile
+          hostPath: /var/lib/node_exporter/textfile
+          mountPath: /host/textfile
+          readOnly: true
+          type: DirectoryOrCreate
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {memory: 128Mi}

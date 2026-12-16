@@ -1,0 +1,81 @@
+name: session
+
+# Start or stop the node: terraform apply with node_enabled=true|false.
+# A start always creates a fresh node at the commit of this run, which converges from
+# git (k3s, Flux, the app). tools/session.py runs this workflow and waits for the node.
+# Runs only on main, in the protected environment "infra": the owner approves each run.
+# Logs and the summary are public: they show the node state, never the instance ID.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "start or stop the node"
+        type: choice
+        options: [start, stop]
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: infra
+
+env:
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
+  TERRAFORM_VERSION: "1.17.3"
+  TF_VAR_region: ${{ vars.AWS_REGION }}
+  TF_VAR_node_instance_profile: ${{ vars.NODE_INSTANCE_PROFILE }}
+  TF_VAR_subnet_id: ${{ vars.NODE_SUBNET_ID }}
+  TF_VAR_security_group_id: ${{ vars.NODE_SECURITY_GROUP_ID }}
+  TF_VAR_git_commit: ${{ github.sha }}
+
+jobs:
+  session:
+    if: github.ref == 'refs/heads/main' && vars.AWS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: infra
+    # Shared with infra.yml apply and reaper.yml: one Terraform run at a time.
+    concurrency:
+      group: terraform-project44
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.APPLY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+          role-session-name: gha-session-${{ github.run_id }}
+      - name: init
+        env:
+          BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          REGION: ${{ vars.AWS_REGION }}
+        run: terraform init -lockfile=readonly -backend-config="bucket=$BUCKET" -backend-config="region=$REGION"
+      - name: apply
+        env:
+          ACTION: ${{ inputs.action }}
+        run: |
+          case "$ACTION" in
+            start) enabled=true ;;
+            stop)  enabled=false ;;
+            *) echo "action must be start or stop" >&2; exit 2 ;;
+          esac
+          started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          terraform apply -lock-timeout=5m -no-color -auto-approve \
+            -var="node_enabled=$enabled" >/dev/null 2>"$RUNNER_TEMP/tf-err.txt" || {
+            # Errors are public too: mask instance IDs before they reach the log.
+            sed -E 's/i-[0-9a-f]{8,17}/i-<redacted>/g' "$RUNNER_TEMP/tf-err.txt" >&2; exit 1; }
+          echo "## Session $ACTION ($started): node_enabled=$(terraform output -raw node_enabled)" \
+            >> "$GITHUB_STEP_SUMMARY"

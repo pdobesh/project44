@@ -1,0 +1,3 @@
+# Everything runs on Linux (CI, containers, the node). Keep LF in the repo.
+* text=auto eol=lf
+*.png binary

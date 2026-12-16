@@ -1,0 +1,39 @@
+# Flux, installed from git on the node (no `flux bootstrap`, no credentials: the
+# repository is public and Flux only reads it).
+#
+# gotk-components.yaml is the unmodified output of (Flux CLI v2.10.2, checksum-verified):
+#   flux install --export --components=source-controller,kustomize-controller,helm-controller \
+#     --network-policy=true --log-level=info
+# To upgrade: export again with the new CLI and update the digests below together.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - gotk-components.yaml
+  - gotk-sync.yaml
+# The namespace enforces Pod Security "restricted" (the controllers meet it; CI checks)
+# and is selected by the digest-only policy, like namespace app.
+patches:
+  - target:
+      kind: Namespace
+      name: flux-system
+    patch: |
+      - op: add
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce
+        value: restricted
+      - op: add
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce-version
+        value: latest
+      - op: add
+        path: /metadata/labels/policy~1digest-only
+        value: "true"
+# The controllers run by digest, not by tag.
+images:
+  - name: ghcr.io/fluxcd/source-controller
+    newTag: v1.10.3
+    digest: sha256:bd319b86a104e1e9ead3b72031f6c34effb667d05392e5ac6dda2b3ada53637d
+  - name: ghcr.io/fluxcd/kustomize-controller
+    newTag: v1.10.3
+    digest: sha256:1602681c9415de22d3dd9164b9e12713716e82856e1010c383b5f6dd3d5ccf4d
+  - name: ghcr.io/fluxcd/helm-controller
+    newTag: v1.7.3
+    digest: sha256:c242ddc0cc273b3c9c40081e67245c5f3e943f24276792938a3185418f9d4ebd

@@ -1,0 +1,61 @@
+# gitleaks rules for this public repository: the default rules plus what CLAUDE.md
+# forbids and the default rules do not see.
+title = "project44"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "aws-arn-with-account"
+description = "AWS ARN that contains an account ID"
+regex = '''arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:'''
+keywords = ["arn:aws"]
+# 123456789012 is the example account ID from the AWS documentation (Terraform tests).
+[rules.allowlist]
+regexes = [''':123456789012:''']
+
+[[rules]]
+id = "aws-account-id"
+description = "12-digit number (AWS account ID, also inside bucket names)"
+regex = '''(?:^|[^0-9A-Za-z_.])([0-9]{12})\b'''
+secretGroup = 1
+# Digests, SHAs and timestamps are longer or contain letters; these files hold pinned hashes.
+[rules.allowlist]
+paths = [
+  '''(^|/)\.terraform\.lock\.hcl$''',
+  '''(^|/)gotk-components\.yaml$''',
+]
+regexes = ['''^123456789012$''']
+
+[[rules]]
+id = "personal-email"
+description = "E-mail address other than a GitHub noreply or example address"
+regex = '''[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'''
+keywords = ["@"]
+[rules.allowlist]
+regexes = [
+  '''@users\.noreply\.github\.com$''',
+  '''@example\.(com|org|net)$''',
+  '''^noreply@(anthropic\.com|github\.com)$''',
+  '''^git@github\.com''',
+  # user@service in a passwordless in-cluster URL, e.g. postgresql://app@postgres.db.svc
+  '''@[a-z0-9-]+(\.[a-z0-9-]+)*\.svc(\.cluster\.local)?$''',
+]
+
+# Brief 4: the database password lives only in the cluster Secret postgres-auth.
+[[rules]]
+id = "postgres-url-with-password"
+description = "PostgreSQL connection URL with a password"
+regex = '''postgres(?:ql)?://[^:/\s]+:([^@\s]{4,})@'''
+secretGroup = 1
+keywords = ["postgres://", "postgresql://"]
+
+[[rules]]
+id = "postgres-password-literal"
+description = "PostgreSQL password set to a literal value instead of a Secret reference"
+regex = '''(?i)\b(?:POSTGRES_PASSWORD|PGPASSWORD)\s*[=:]\s*["']?([^\s"'$<{][^\s"']{7,})'''
+secretGroup = 1
+keywords = ["postgres_password", "pgpassword"]
+# --from-file=POSTGRES_PASSWORD=/run/pg.pw names a file, which is the safe way to pass it.
+[rules.allowlist]
+regexes = ['''^/(run|tmp|etc|var|dev|proc)/[A-Za-z0-9._/-]+$''']

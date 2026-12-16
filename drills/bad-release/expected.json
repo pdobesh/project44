@@ -1,0 +1,9 @@
+{
+  "drill": "bad-release",
+  "inject": "scripted",
+  "alerts": ["AppHighErrorRate", "TargetDown"],
+  "detect_from": "injected",
+  "detection_seconds": {"expected": 135, "max": 210},
+  "resolve_seconds": {"expected": 90, "max": 150},
+  "hypothesis": "TargetDown: the app's next scrape fails (30 s) + evaluation (30 s) + for 1m, about 2 minutes. AppHighErrorRate: loadgen's counters show the errors at their next scrape (30 s), the 1-minute error ratio is above 5 % at the next evaluation (30 s) + for 1m, about 2 to 2.5 minutes. After Flux restores the Service, TargetDown resolves at the next scrape and evaluation, AppHighErrorRate when the errors leave the 1-minute window: within 1.5 minutes."
+}

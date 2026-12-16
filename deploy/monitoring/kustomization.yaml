@@ -1,0 +1,7 @@
+# Monitoring, applied by the Flux Kustomization "monitoring" after "policy" (which
+# creates the namespaces monitoring and monitoring-node with their labels).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - source.yaml
+  - release.yaml

@@ -1,0 +1,25 @@
+# Installed by user_data from /opt/rl/node/systemd/ (PLAN.md Phase 5); started by
+# rl-backup.timer. Output: JSON lines in the journal, without the bucket name or the
+# account ID; the last 200 also in /var/lib/rl-backup/runs.jsonl (evidence profile "backup").
+[Unit]
+Description=Back up the database "app" to the backup bucket (project44)
+Wants=network-online.target
+After=network-online.target k3s.service
+# No Requires= on k3s: a backup while k3s is down must fail, so that BackupTooOld fires.
+
+[Service]
+Type=oneshot
+ExecStart=/opt/rl/node/rl-backup.sh
+TimeoutStartSec=180
+Nice=10
+UMask=0077
+# /var/lib/rl-backup: kubectl's cache, the backup/restore lock and the run log.
+StateDirectory=rl-backup
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/rl-backup
+NoNewPrivileges=yes
+# The dump exists only in this unit's private /tmp, removed when the run ends.
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/node_exporter/textfile
+ProtectHome=yes

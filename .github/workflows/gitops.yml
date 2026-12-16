@@ -1,0 +1,485 @@
+name: gitops
+
+# Installs Flux in kind exactly as the node does (tools/flux-install.sh with
+# deploy/flux-system), points it at this commit and checks that Flux alone brings up
+# the policy, the app and monitoring: the "fresh node converges without manual
+# kubectl" test, without AWS. The app image is the digest in deploy/app, pulled from GHCR.
+
+on:
+  # Every pull request, so "flux" can be a required check.
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/**"
+      - "tools/flux-install.sh"
+      - "infra/user_data.sh.tftpl"
+      - "node/**"
+      - "drills/**"
+      - ".github/workflows/gitops.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: gitops-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flux:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The scripts SSM runs as root on the node (node/, drills/): lint, and none of the
+      # commands that could put secrets into the public evidence (comments excluded).
+      - name: Node scripts, static checks
+        run: |
+          mapfile -t scripts < <(git ls-files 'node/*.sh' 'drills/*.sh' 'drills/**/*.sh')
+          shellcheck -x -S warning "${scripts[@]}"
+          # The one allowed mention of the k3s config is lib.sh's KUBECONFIG line, as a
+          # whole line.
+          bad=$(grep -inHE '(^|[^a-z_-])(env|printenv|journalctl|describe)([^a-z_-]|$)|secrets?([^a-z]|$)|environ|(-o|--output) *=? *(yaml|json|go-template|template)([^a-z]|$)|/etc/rancher/k3s|/var/lib/rancher/k3s/server|169\.254\.169\.254' \
+                  "${scripts[@]}" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
+                  | grep -vxE 'node/lib\.sh:[0-9]+:export KUBECONFIG=/etc/rancher/k3s/k3s\.yaml' || true)
+          if [[ -n "$bad" ]]; then echo "::error::forbidden in node scripts:"; echo "$bad"; exit 1; fi
+          echo "${#scripts[@]} scripts checked"
+
+      # Every drill: its three steps, a README, and an expected.json whose alerts exist.
+      - name: Drills, static checks
+        run: |
+          mapfile -t known < <(yq '.spec.groups[].rules[].alert' deploy/alerts/rules.yaml | grep -vxE -- '---|null')
+          FAILED=0
+          for d in disk-full oom-kill bad-release; do
+            for f in inject.sh verify.sh cleanup.sh README.md expected.json; do
+              [[ -f "drills/$d/$f" ]] || { echo "::error::drills/$d/$f missing"; FAILED=1; }
+            done
+            jq -e --arg d "$d" '
+              .drill == $d and (.inject | IN("scripted", "manual"))
+              and (.alerts | type == "array" and length > 0)
+              and (.detect_from | type == "string")
+              and (.detection_seconds.expected <= .detection_seconds.max)
+              and (.resolve_seconds.expected <= .resolve_seconds.max)
+              and (.hypothesis | type == "string" and length > 20)' "drills/$d/expected.json" >/dev/null \
+              || { echo "::error::drills/$d/expected.json does not match the schema"; FAILED=1; }
+            for a in $(jq -r '.alerts[]' "drills/$d/expected.json"); do
+              printf '%s\n' "${known[@]}" | grep -qxF "$a" || { echo "::error::$d expects unknown alert $a"; FAILED=1; }
+            done
+          done
+          # The bad release as a pull request: it must still apply to this tree.
+          git apply --check drills/bad-release/broken.patch || { echo "::error::broken.patch does not apply"; FAILED=1; }
+          echo "alerts known: ${known[*]}"
+          exit $FAILED
+
+      - name: Create kind cluster
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: gitops
+
+      # The sync in git follows main. Here Flux must apply this commit instead. The
+      # change is made in the checkout before the install (not patched afterwards):
+      # the self-managing Kustomization would otherwise re-apply main's sync and race
+      # the patch. It is also suspended, so it never resets the source.
+      - name: Point the sync at this commit
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          f=deploy/flux-system/gotk-sync.yaml
+          if [[ -n "$PR_NUMBER" ]]; then
+            export REF="refs/pull/$PR_NUMBER/head"
+            yq -i '(select(.kind == "GitRepository") | .spec.ref) = {"name": strenv(REF)}' "$f"
+          fi
+          yq -i '(select(.kind == "Kustomization" and .metadata.name == "flux-system") | .spec.suspend) = true' "$f"
+          yq 'select(.kind == "GitRepository") | .spec.ref' "$f"
+          echo "EXPECTED_SHA=$EXPECTED_SHA" >> "$GITHUB_ENV"
+
+      - name: Install Flux (same script as the node)
+        run: |
+          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          bash tools/flux-install.sh .
+
+      # As user_data does on the node: a random Grafana admin password, never printed.
+      - name: Grafana admin Secret (as on the node)
+        run: |
+          for _ in $(seq 1 100); do kubectl get namespace monitoring >/dev/null 2>&1 && break; sleep 3; done
+          kubectl -n monitoring create secret generic grafana-admin \
+            --from-literal=admin-user=admin \
+            --from-file=admin-password=<(openssl rand -base64 24 | tr -d '\n') >/dev/null
+
+      # Flux may first apply main (the source before the patch), so wait for the
+      # revision under test, not just for Ready.
+      - name: Flux applies policy, app, monitoring and alerts
+        run: |
+          # Attempts of 3 s: monitoring pulls the chart and eight images.
+          for spec in policy:100 app:100 monitoring:300 alerts:100; do
+            ks=${spec%%:*}
+            ok=
+            for _ in $(seq 1 "${spec##*:}"); do
+              rev=$(kubectl -n flux-system get "kustomization/$ks" -o jsonpath='{.status.lastAppliedRevision}')
+              ready=$(kubectl -n flux-system get "kustomization/$ks" \
+                -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+              if [[ "$rev" == *"sha1:$EXPECTED_SHA" && "$ready" == True ]]; then ok=1; break; fi
+              sleep 3
+            done
+            if [[ -z "$ok" ]]; then
+              echo "$ks: not Ready at $EXPECTED_SHA (revision ${rev:-none}, Ready=${ready:-?})"
+              kubectl -n flux-system get gitrepository,kustomization -o wide
+              kubectl -n flux-system describe "kustomization/$ks"
+              kubectl -n app get pods -o wide 2>/dev/null || true
+              kubectl get helmrelease -A 2>/dev/null || true
+              kubectl -n monitoring describe helmrelease kube-prometheus-stack 2>/dev/null | tail -30 || true
+              kubectl get pods -n monitoring -o wide 2>/dev/null || true
+              kubectl get pods -n monitoring-node -o wide 2>/dev/null || true
+              exit 1
+            fi
+            echo "$ks applied $rev"
+          done
+          echo "CONVERGED=$(( $(date +%s) - STARTED ))" >> "$GITHUB_ENV"
+
+      - name: Check the cluster matches git
+        run: |
+          FAILED=0
+          ok()   { echo "PASS  $*"; }
+          fail() { echo "FAIL  $*"; FAILED=1; }
+
+          for d in app loadgen; do
+            want=$(kubectl kustomize deploy/app \
+              | yq -r "select(.kind==\"Deployment\" and .metadata.name==\"$d\") | .spec.template.spec.containers[0].image")
+            got=$(kubectl -n app get "deploy/$d" -o jsonpath='{.spec.template.spec.containers[0].image}')
+            [[ -n "$want" && "$got" == "$want" ]] && ok "$d runs the digest from git: $got" || fail "$d image $got != $want"
+          done
+
+          ready=$(kubectl -n app get deploy/app -o jsonpath='{.status.readyReplicas}')
+          [[ "$ready" == "2" ]] && ok "app: 2 replicas ready" || fail "app ready replicas: ${ready:-0}"
+          kubectl -n app rollout status deploy/loadgen --timeout=120s >/dev/null \
+            && ok "loadgen ready" || fail "loadgen not ready"
+
+          # A pod that meets Pod Security "restricted", so only the image reference is wrong.
+          tag_pod='{"apiVersion":"v1","kind":"Pod","metadata":{"name":"tag-only","namespace":"app"},
+            "spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},
+            "containers":[{"name":"c","image":"ghcr.io/example/app:1.0","securityContext":{
+            "allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
+          if out=$(echo "$tag_pod" | kubectl apply --dry-run=server -o name -f - 2>&1); then
+            fail "tag-only pod admitted in namespace app: $out"
+          else
+            [[ "$out" == *digest-only-images* ]] && ok "tag-only pod rejected by the policy Flux applied" \
+              || fail "tag-only pod rejected for another reason: $out"
+          fi
+
+          # Only ClusterIP Services in the labelled namespaces.
+          np_svc='{"apiVersion":"v1","kind":"Service","metadata":{"name":"np","namespace":"app"},
+            "spec":{"type":"NodePort","selector":{"x":"y"},"ports":[{"port":80}]}}'
+          if out=$(echo "$np_svc" | kubectl apply --dry-run=server -o name -f - 2>&1); then
+            fail "NodePort Service admitted in namespace app: $out"
+          else
+            [[ "$out" == *clusterip-only* ]] && ok "NodePort Service rejected by clusterip-only" \
+              || fail "NodePort Service rejected for another reason: $out"
+          fi
+          eip_svc='{"apiVersion":"v1","kind":"Service","metadata":{"name":"eip","namespace":"app"},
+            "spec":{"selector":{"x":"y"},"ports":[{"port":80}],"externalIPs":["10.0.0.1"]}}'
+          if out=$(echo "$eip_svc" | kubectl apply --dry-run=server -o name -f - 2>&1); then
+            fail "Service with externalIPs admitted in namespace app: $out"
+          else
+            [[ "$out" == *clusterip-only* ]] && ok "Service with externalIPs rejected by clusterip-only" \
+              || fail "Service with externalIPs rejected for another reason: $out"
+          fi
+
+          # flux-system enforces Pod Security "restricted" and the controllers run there.
+          enf=$(kubectl get ns flux-system -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')
+          [[ "$enf" == restricted ]] && ok "flux-system enforces Pod Security restricted" || fail "flux-system enforce=$enf"
+
+          # The Kustomization "app" runs as app-reconciler: only its own namespace.
+          sa=system:serviceaccount:flux-system:app-reconciler
+          can() { kubectl auth can-i --as="$sa" "$@" 2>/dev/null; }
+          [[ "$(can create deployments -n app)" == yes ]] && ok "app-reconciler manages Deployments in app" \
+            || fail "app-reconciler cannot manage Deployments in app"
+          for denied in "create clusterrolebindings" "create pods -n kube-system" "patch namespaces" \
+                        "create deployments -n flux-system" "delete validatingadmissionpolicies"; do
+            # shellcheck disable=SC2086
+            [[ "$(can $denied)" == no ]] && ok "app-reconciler denied: $denied" || fail "app-reconciler allowed: $denied"
+          done
+
+          exit $FAILED
+
+      - name: Check monitoring
+        run: |
+          FAILED=0
+          ok()   { echo "PASS  $*"; }
+          fail() { echo "FAIL  $*"; FAILED=1; }
+          prom() { kubectl get --raw "/api/v1/namespaces/monitoring/services/http:kps-prometheus:9090/proxy/api/v1/$1"; }
+
+          hr=$(kubectl -n monitoring get helmrelease kube-prometheus-stack \
+            -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+          [[ "$hr" == True ]] && ok "HelmRelease kube-prometheus-stack Ready" || fail "HelmRelease Ready=$hr"
+
+          for ns in monitoring monitoring-node; do
+            kubectl -n "$ns" wait pods --all --for=condition=Ready --timeout=300s >/dev/null \
+              && ok "all pods Ready in $ns" || fail "pods not Ready in $ns"
+            unpinned=$(kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' \
+              | grep -vE '@sha256:[a-f0-9]{64}$' || true)
+            [[ -z "$unpinned" ]] && ok "every image in $ns runs by digest" || fail "unpinned in $ns: $unpinned"
+            types=$(kubectl -n "$ns" get svc -o jsonpath='{range .items[*]}{.spec.type}{"\n"}{end}' | sort -u | tr '\n' ' ')
+            [[ "$types" == "ClusterIP " ]] && ok "only ClusterIP Services in $ns" || fail "Service types in $ns: $types"
+          done
+
+          pss=$(kubectl get ns monitoring -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')
+          [[ "$pss" == restricted ]] && ok "monitoring enforces Pod Security restricted" || fail "monitoring enforce=$pss"
+          # kind's own DaemonSets kube-system/kindnet and kube-system/kube-proxy use
+          # hostNetwork too; anything else must be node-exporter in monitoring-node.
+          ds=$(kubectl get ds -A -o jsonpath='{range .items[?(@.spec.template.spec.hostNetwork==true)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' \
+            | grep -vxE 'kube-system/(kindnet|kube-proxy)' | sort -u | tr '\n' ' ')
+          [[ "$ds" == "monitoring-node/kps-prometheus-node-exporter " ]] \
+            && ok "host access only for node-exporter in monitoring-node (besides kind's own)" \
+            || fail "hostNetwork DaemonSets: $ds"
+
+          src=$(kubectl -n monitoring get deploy kps-grafana \
+            -o jsonpath='{.spec.template.spec.containers[?(@.name=="grafana")].env[?(@.name=="GF_SECURITY_ADMIN_PASSWORD")].valueFrom.secretKeyRef.name}')
+          [[ "$src" == grafana-admin ]] && ok "Grafana admin password from Secret grafana-admin" || fail "Grafana password from: ${src:-chart default}"
+          if kubectl get clusterrole -o name | grep -q grafana; then fail "Grafana has a ClusterRole"; else ok "Grafana RBAC is namespaced"; fi
+          ksm=system:serviceaccount:monitoring:kps-kube-state-metrics
+          kubectl -n monitoring get sa kps-kube-state-metrics >/dev/null 2>&1 || fail "kube-state-metrics ServiceAccount missing"
+          [[ "$(kubectl auth can-i list pods -A --as="$ksm" 2>/dev/null)" == yes ]] \
+            && ok "kube-state-metrics can list pods" || fail "kube-state-metrics cannot list pods"
+          [[ "$(kubectl auth can-i list secrets -A --as="$ksm" 2>/dev/null)" == no ]] \
+            && ok "kube-state-metrics cannot list Secrets" || fail "kube-state-metrics can list Secrets"
+
+          # The Kustomizations "monitoring" and "alerts" run as monitoring-reconciler:
+          # only their five kinds, only in namespace monitoring.
+          sa=system:serviceaccount:flux-system:monitoring-reconciler
+          can() { kubectl auth can-i --as="$sa" "$@" 2>/dev/null; }
+          [[ "$(can create helmreleases.helm.toolkit.fluxcd.io -n monitoring)" == yes ]] \
+            && ok "monitoring-reconciler manages the HelmRelease" || fail "monitoring-reconciler cannot manage HelmReleases"
+          [[ "$(can create prometheusrules.monitoring.coreos.com -n monitoring)" == yes ]] \
+            && ok "monitoring-reconciler manages PrometheusRules in monitoring" || fail "monitoring-reconciler cannot manage PrometheusRules"
+          for denied in "create clusterrolebindings" "create pods -n monitoring-node" "create daemonsets -n monitoring" \
+                        "create secrets -n monitoring" "patch namespaces" \
+                        "create servicemonitors.monitoring.coreos.com -n app" \
+                        "create prometheusrules.monitoring.coreos.com -n kube-system" \
+                        "create scrapeconfigs.monitoring.coreos.com -n monitoring" \
+                        "create probes.monitoring.coreos.com -n monitoring" \
+                        "create alertmanagerconfigs.monitoring.coreos.com -n monitoring"; do
+            # shellcheck disable=SC2086
+            [[ "$(can $denied)" == no ]] && ok "monitoring-reconciler denied: $denied" || fail "monitoring-reconciler allowed: $denied"
+          done
+
+          # Scrape targets: wait until every active target has been scraped and is up,
+          # including the app's and loadgen's (their monitors reach Prometheus through
+          # the operator and a config reload, after the Kustomization "alerts").
+          down=
+          jobs_up() { prom targets | jq -r '[.data.activeTargets[] | select(.health == "up") | .labels.job]
+            | (map(select(. == "app")) | length | tostring) + " " + (map(select(. == "monitoring/loadgen")) | length | tostring)'; }
+          for _ in $(seq 1 50); do
+            down=$(prom targets | jq -r '.data.activeTargets[] | select(.health != "up") | "\(.labels.job) \(.health)"')
+            n=$(prom targets | jq '.data.activeTargets | length')
+            read -r n_app n_loadgen <<<"$(jobs_up)"
+            [[ -z "$down" && "$n_app" -ge 1 && "$n_loadgen" -ge 1 ]] && break
+            sleep 6
+          done
+          [[ -z "$down" ]] && ok "all $n scrape targets up" || fail "targets not up: $down"
+          [[ "$n_app" -eq 2 ]] && ok "job app: 2 targets up" || fail "job app: $n_app targets up"
+          [[ "$n_loadgen" -eq 1 ]] && ok "job monitoring/loadgen: 1 target up" || fail "job monitoring/loadgen: $n_loadgen targets up"
+
+          # This project's rules are loaded and evaluate without errors.
+          rules=$(prom rules | jq -r '.data.groups[] | select(.name == "project44.alerts") | .rules[]
+            | "\(.name) \(.health)"' | sort | tr '\n' ' ')
+          [[ "$rules" == "AppHighErrorRate ok AppPodRestarting ok DrillFilesystemAlmostFull ok TargetDown ok " ]] \
+            && ok "rules loaded and healthy: $rules" || fail "rules: ${rules:-none}"
+
+          # loadgen's requests reach the app and succeed.
+          sent=
+          for _ in $(seq 1 20); do
+            sent=$(prom 'query?query=sum(loadgen_requests_total%7Bcode%3D~%222..%22%7D)' | jq -r '.data.result[0].value[1] // "0"')
+            [[ "${sent%.*}" -gt 0 ]] && break
+            sleep 6
+          done
+          [[ "${sent%.*}" -gt 0 ]] && ok "loadgen: $sent successful requests scraped" || fail "no successful loadgen requests in Prometheus"
+
+          # A healthy cluster fires none of this project's alerts.
+          firing=$(prom alerts | jq -r '.data.alerts[] | select(.state == "firing")
+            | select(.labels.alertname | test("^(AppHighErrorRate|AppPodRestarting|DrillFilesystemAlmostFull|TargetDown)$"))
+            | .labels.alertname' | sort -u | tr '\n' ' ')
+          [[ -z "$firing" ]] && ok "none of this project's alerts firing" || fail "firing: $firing"
+
+          # Textfile collector: a file in the host directory becomes a metric.
+          docker exec gitops-control-plane sh -c \
+            'printf "# TYPE rl_ci_textfile_probe gauge\nrl_ci_textfile_probe 1\n" > /var/lib/node_exporter/textfile/ci.prom'
+          seen=
+          for _ in $(seq 1 20); do
+            kubectl get --raw "/api/v1/namespaces/monitoring-node/services/http:kps-prometheus-node-exporter:http-metrics/proxy/metrics" \
+              | grep -q '^rl_ci_textfile_probe 1' && { seen=1; break; }
+            sleep 3
+          done
+          [[ -n "$seen" ]] && ok "textfile metric rl_ci_textfile_probe exported" || fail "textfile metric not exported"
+
+          echo "TARGETS=${n:-0}" >> "$GITHUB_ENV"
+          exit $FAILED
+
+      # The same scripts against the kind cluster, as SSM would run them (kubectl through
+      # a "k3s kubectl" shim). Each profile: exit 0, JSON lines only, within its budget.
+      - name: Node scripts in kind
+        run: |
+          FAILED=0
+          ok()   { echo "PASS  $*"; }
+          fail() { echo "FAIL  $*"; FAILED=1; }
+          shim="$RUNNER_TEMP/shim"; mkdir -p "$shim"
+          printf '#!/bin/sh\n[ "$1" = kubectl ] && shift\nexec env KUBECONFIG="$HOME/.kube/config" kubectl "$@"\n' > "$shim/k3s"
+          chmod 0755 "$shim/k3s"
+          export PATH="$shim:$PATH"
+          echo "$shim" >> "$GITHUB_PATH"
+
+          pod=$(kubectl -n app get pods -l app.kubernetes.io/name=app -o jsonpath='{.items[0].metadata.name}')
+          for args in "cluster none" "pod $pod" "node none" "alerts none" "changes none"; do
+            # shellcheck disable=SC2086
+            out=$(bash node/evidence.sh $args) && rc=0 || rc=$?
+            p=${args%% *}
+            n=$(wc -c <<<"$out")
+            if [[ $rc -ne 0 ]]; then fail "evidence $p: exit $rc"
+            elif ! jq -e -s 'all(.[]; type == "object" and has("ts") and has("event"))' <<<"$out" >/dev/null; then fail "evidence $p: not JSON lines"
+            elif [[ "$(jq -r -s '.[-1].event' <<<"$out")" != end ]]; then fail "evidence $p: no end record"
+            elif (( n > 4500 )); then fail "evidence $p: $n characters"
+            else ok "evidence $p: $(jq -s '[.[] | select(.event == "section")] | length' <<<"$out") sections, $n characters"; fi
+          done
+          # The alerts profile sees this project's rules being evaluated.
+          bash node/evidence.sh alerts none | jq -e -s '[.[] | select(.event == "section" and .name == "active")] | length == 1' >/dev/null \
+            && ok "evidence alerts: active section present" || fail "evidence alerts: no active section"
+
+          expect_rc() { # expect_rc <code> <what> <command...>
+            local want=$1 what=$2 rc=0; shift 2
+            "$@" >/dev/null 2>&1 || rc=$?
+            [[ $rc -eq $want ]] && ok "$what: exit $rc" || fail "$what: exit $rc, expected $want"
+          }
+          expect_rc 2 "evidence unknown profile" bash node/evidence.sh secrets none
+          expect_rc 2 "evidence pod name with a shell character" bash node/evidence.sh pod 'x;id'
+          expect_rc 2 "evidence pod name that is a kubectl option" bash node/evidence.sh pod -v9
+          expect_rc 2 "evidence profile pod without a pod" bash node/evidence.sh pod none
+          expect_rc 2 "drill unknown drill" bash node/drill.sh rm-rf inject
+          expect_rc 2 "drill unknown step" bash node/drill.sh disk-full explode
+          exit $FAILED
+
+      # The drills against kind, as SSM runs them. oom-kill and bad-release run against
+      # the cluster together, and their alerts must fire within the maximum of
+      # expected.json; disk-full runs as root on the runner itself (loop mount and a
+      # transient systemd unit), where kind's node-exporter cannot see it.
+      - name: Drills in kind
+        run: |
+          FAILED=0
+          ok()   { echo "PASS  $*"; }
+          fail() { echo "FAIL  $*"; FAILED=1; }
+          step() { # step <drill> <step> [root]: sets OUT and RC
+            RC=0
+            if [[ "${3:-}" == root ]]; then
+              OUT=$(sudo env "PATH=$PATH" "HOME=$HOME" "KUBECACHEDIR=$RUNNER_TEMP/kube-cache-root" \
+                    bash node/drill.sh "$1" "$2") || RC=$?
+            else
+              OUT=$(bash node/drill.sh "$1" "$2") || RC=$?
+            fi
+            jq -c 'if .event == "section" then {event, name, rc} else . end' <<<"$OUT" | sed 's/^/      /'
+          }
+          field() { jq -r --arg e "$1" --arg f "$2" 'select(.event == $e) | .[$f]' <<<"$OUT" | tail -n 1; }
+          expect() { # expect <what> <got> <want>
+            [[ "$2" == "$3" ]] && ok "$1: $2" || fail "$1: $2, expected $3"
+          }
+          epoch() { date -d "$1" +%s; }
+          firing() { kubectl get --raw "/api/v1/namespaces/monitoring/services/http:kps-prometheus:9090/proxy/api/v1/alerts" \
+                       | jq -r --arg a "$1" '[.data.alerts[] | select(.labels.alertname == $a and .state == "firing")] | length'; }
+
+          echo "== oom-kill inject"
+          step oom-kill inject
+          expect "oom-kill inject exit" "$RC" 0
+          expect "oom-kill reason" "$(field injected reason)" OOMKilled
+          expect "oom-kill exit code" "$(field injected exit_code)" 137
+          t_oom=$(field injected ts)
+          step oom-kill inject
+          expect "oom-kill inject twice" "$RC" 1
+
+          echo "== bad-release inject"
+          step bad-release inject
+          expect "bad-release inject exit" "$RC" 0
+          expect "bad-release target port" "$(field injected target_port)" 8081
+          expect "bad-release flux suspended" "$(field injected flux_app_suspended)" true
+          t_bad=$(field injected ts)
+          step bad-release verify
+          expect "bad-release verify broken" "$(field state broken)" true
+          expect "bad-release verify health" "$(field health ok)" false
+
+          echo "== alerts (maximum from expected.json)"
+          declare -A from=([AppPodRestarting]=$t_oom [TargetDown]=$t_bad [AppHighErrorRate]=$t_bad)
+          declare -A max=([AppPodRestarting]=$(jq .detection_seconds.max drills/oom-kill/expected.json)
+                          [TargetDown]=$(jq .detection_seconds.max drills/bad-release/expected.json)
+                          [AppHighErrorRate]=$(jq .detection_seconds.max drills/bad-release/expected.json))
+          declare -A seen=()
+          for _ in $(seq 1 60); do
+            for a in "${!from[@]}"; do
+              [[ -z "${seen[$a]:-}" && "$(firing "$a")" -gt 0 ]] && seen[$a]=$(( $(date +%s) - $(epoch "${from[$a]}") ))
+            done
+            (( ${#seen[@]} == 3 )) && break
+            sleep 5
+          done
+          rows=""
+          for a in AppPodRestarting TargetDown AppHighErrorRate; do
+            if [[ -z "${seen[$a]:-}" ]]; then fail "$a did not fire"; rows+="| $a | not fired | ${max[$a]} s |"$'\n'
+            elif (( seen[$a] > max[$a] )); then fail "$a fired after ${seen[$a]} s (max ${max[$a]} s)"; rows+="| $a | ${seen[$a]} s | ${max[$a]} s |"$'\n'
+            else ok "$a fired after ${seen[$a]} s (max ${max[$a]} s)"; rows+="| $a | ${seen[$a]} s | ${max[$a]} s |"$'\n'; fi
+          done
+
+          echo "== cleanup"
+          step bad-release cleanup
+          expect "bad-release cleanup exit" "$RC" 0
+          [[ -n "$(field mitigated ts)" ]] && ok "bad-release mitigated after $(field mitigated waited_s) s" || fail "bad-release: no mitigated record"
+          step oom-kill cleanup
+          expect "oom-kill cleanup exit" "$RC" 0
+          step oom-kill cleanup
+          expect "oom-kill cleanup again" "$RC" 0
+
+          echo "== disk-full (runner, root)"
+          step disk-full inject root
+          expect "disk-full inject exit" "$RC" 0
+          pct=$(field injected avail_pct)
+          [[ -n "$pct" && "$pct" -lt 10 ]] && ok "disk-full: ${pct} % available" || fail "disk-full: available ${pct:-?} %"
+          step disk-full verify root
+          expect "disk-full verify injected" "$(field state injected)" true
+          jq -e 'select(.event == "section" and .name == "deleted-open-files") | .text | test("\\(deleted\\)")' <<<"$OUT" >/dev/null \
+            && ok "disk-full: lsof shows the deleted file held open" || fail "disk-full: no deleted open file"
+          step disk-full cleanup root
+          expect "disk-full cleanup exit" "$RC" 0
+          pct=$(field mitigated avail_pct)
+          [[ -n "$pct" && "$pct" -gt 90 ]] && ok "disk-full mitigated: ${pct} % available" || fail "disk-full mitigated: ${pct:-?} %"
+          step disk-full cleanup root
+          expect "disk-full cleanup again" "$RC" 0
+
+          echo "== after every cleanup"
+          for d in disk-full oom-kill bad-release; do
+            step "$d" verify root
+            expect "$d verify health" "$(field health ok)" true
+          done
+          {
+            echo "### Drills in kind: detection"
+            echo "| Alert | Fired after inject | Max (expected.json) |"; echo "|---|---|---|"
+            printf '%s' "$rows"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $FAILED
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## GitOps (Flux in kind)"
+            echo "| | |"; echo "|---|---|"
+            echo "| Revision | \`${EXPECTED_SHA:-?}\` |"
+            echo "| Install to app and monitoring Ready | ${CONVERGED:-not reached} s |"
+            echo "| Prometheus targets up | ${TARGETS:-?} |"
+            echo
+            echo '```'
+            kubectl -n flux-system get gitrepository,kustomization 2>&1 || true
+            kubectl get ocirepository,helmrelease -A 2>&1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

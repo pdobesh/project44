@@ -1,0 +1,30 @@
+# Monitoring namespaces. Like namespace app, they come from the Flux Kustomization
+# "policy" (cluster-wide rights), not from "monitoring": the chart cannot relax its own
+# Pod Security or drop the digest-only label.
+#
+# monitoring       Prometheus, Alertmanager, Grafana, the operator, kube-state-metrics.
+#                  Pod Security "restricted" (they all meet it, checked in kind).
+# monitoring-node  node-exporter only: it needs hostNetwork, hostPID and hostPath, so
+#                  this is the one namespace without Pod Security enforcement.
+# Both are selected by the digest-only policy: every image runs by digest.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+    policy/digest-only: "true"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring-node
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: privileged
+    pod-security.kubernetes.io/audit: privileged
+    policy/digest-only: "true"

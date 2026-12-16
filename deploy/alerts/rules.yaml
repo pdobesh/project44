@@ -1,0 +1,78 @@
+# This project's alerts. Each one waits 1 minute (for: 1m) before it fires, carries a
+# severity and links to its runbook in runbooks/. The "monitoring" workflow checks
+# that, and promtool tests (tests/alerts/) show each alert firing exactly 1 minute
+# after its condition starts, not before. The chart's own TargetDown is disabled in
+# the HelmRelease values: this one replaces it.
+#
+# Latency (http_request_duration_seconds) and traffic (rate of http_requests_total)
+# are shown on dashboards, not alerted on.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: project44
+  namespace: monitoring
+spec:
+  groups:
+    - name: project44.alerts
+      interval: 30s
+      rules:
+        # Errors, seen by the client: more than 5 % of loadgen's requests in the last
+        # minute got no 2xx answer (an HTTP error or no answer at all).
+        - alert: AppHighErrorRate
+          expr: |
+            sum(rate(loadgen_requests_total{code!~"2.."}[1m]))
+              / sum(rate(loadgen_requests_total[1m])) > 0.05
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: More than 5 % of requests to the app fail
+            description: >-
+              Over the last minute more than 5 % of loadgen's requests to app:80/work
+              got an error status or no answer.
+            runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/app-high-error-rate.md
+
+        # Saturation (memory) and errors: an app container restarted in the last
+        # 5 minutes, for example after an OOM kill.
+        - alert: AppPodRestarting
+          expr: |
+            sum by (namespace, pod) (
+              increase(kube_pod_container_status_restarts_total{namespace="app", container="app"}[5m])
+            ) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: App pod {{ $labels.pod }} restarted
+            description: >-
+              The app container in pod {{ $labels.namespace }}/{{ $labels.pod }}
+              restarted in the last 5 minutes.
+            runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/app-pod-restarting.md
+
+        # Saturation: the drill filesystem has less than 10 % free.
+        - alert: DrillFilesystemAlmostFull
+          expr: |
+            node_filesystem_avail_bytes{mountpoint="/var/lib/rl-drill"}
+              / node_filesystem_size_bytes{mountpoint="/var/lib/rl-drill"} < 0.10
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: Filesystem {{ $labels.mountpoint }} has less than 10 % free
+            description: >-
+              The filesystem mounted at {{ $labels.mountpoint }} on {{ $labels.instance }}
+              has less than 10 % of its space available.
+            runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/drill-filesystem-almost-full.md
+
+        # Availability: a scrape target of a job is down.
+        - alert: TargetDown
+          expr: count by (namespace, job) (up == 0) > 0
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: Targets of job {{ $labels.job }} are down
+            description: >-
+              Prometheus cannot scrape one or more targets of job {{ $labels.job }}
+              in namespace {{ $labels.namespace }}.
+            runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/target-down.md

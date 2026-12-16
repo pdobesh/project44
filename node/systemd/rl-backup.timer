@@ -1,0 +1,14 @@
+# Enabled at the end of user_data (PLAN.md Phase 5). restore.sh stops it while it works
+# and starts it again on every exit path.
+[Unit]
+Description=Back up the database "app" every 5 minutes (project44)
+
+[Timer]
+# The first backup 4 minutes after boot, or at once if the timer starts later than that.
+OnBootSec=4min
+# Then 5 minutes after each start of rl-backup.service: the RPO target (PLAN.md D16).
+OnUnitActiveSec=5min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

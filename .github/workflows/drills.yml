@@ -1,0 +1,62 @@
+name: drills
+
+# Drill results (results/) are public: nothing in them may be something
+# tools/redact.py would mask, every result file matches the schema, and the table in
+# README.md is the one tools/results_table.py generates from them. The tools' own
+# tests run in app.yml (job "test", tools/tests).
+# Runs on every pull request, so "results" can be a required check.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths: ["results/**", "README.md", "tools/redact.py", "tools/results_table.py", ".github/workflows/drills.yml"]
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: drills-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  results:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # Only file names and the kinds found are printed, never the matched text.
+      - name: Nothing left to redact in results/
+        run: |
+          mkdir -p results
+          python tools/redact.py --check results
+
+      - name: Raw output is never committed
+        run: |
+          raw=$(git ls-files 'results/raw/**')
+          if [[ -n "$raw" ]]; then echo "::error::results/raw/ is committed"; echo "$raw"; exit 1; fi
+
+      - name: Every result has its evidence
+        run: |
+          FAILED=0
+          for f in results/*.json; do
+            [[ -e "$f" ]] || continue
+            run=$(basename "$f" .json)
+            [[ -n "$(ls -A "results/evidence/$run" 2>/dev/null)" ]] \
+              || { echo "::error::$f has no results/evidence/$run/"; FAILED=1; }
+          done
+          exit $FAILED
+
+      - name: README table matches the results
+        run: python tools/results_table.py --check

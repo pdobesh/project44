@@ -1,0 +1,43 @@
+# The identity Flux uses for the Kustomizations "monitoring" and "alerts"
+# (spec.serviceAccountName): kustomize-controller may apply only the chart source, the
+# HelmRelease, alert rules and scrape monitors in namespace "monitoring", so raw
+# manifests under deploy/monitoring and deploy/alerts cannot add RBAC, cluster-wide
+# objects or pods. What the chart installs is done by helm-controller (cluster-admin)
+# from the pinned chart and values: that is bounded by the checks in verify-digest
+# (fields, values and host mounts allowed), not by this Role.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: monitoring-reconciler
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: monitoring-reconciler
+  namespace: monitoring
+rules:
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [ocirepositories]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [prometheusrules, servicemonitors, podmonitors]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-reconciler
+  namespace: monitoring
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: monitoring-reconciler
+subjects:
+  - kind: ServiceAccount
+    name: monitoring-reconciler
+    namespace: flux-system

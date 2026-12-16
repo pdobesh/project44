@@ -1,0 +1,167 @@
+name: infra
+
+# validate: every change to infra/ (no AWS access).
+# plan:     pull requests, with the read-only plan role (state read, lock only).
+# apply:    main only, in the protected environment "infra" (owner approves each run),
+#           with the apply role. It applies node_enabled=false, so it also stops a
+#           running node: start one with session.yml (tools/session.py start).
+# AWS access is GitHub OIDC only; plan and apply skip until the variable AWS_ENABLED
+# is "true" (set after the bootstrap).
+# Logs are public. Everything that contains the AWS account ID (role ARNs, the state
+# bucket name) is a secret, so the log masks it: PLAN_ROLE_ARN and TF_STATE_BUCKET
+# as repository secrets, APPLY_ROLE_ARN as a secret of the environment "infra".
+# The plan text is not printed; the summary lists only the action per resource.
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - "!infra/bootstrap/**"
+      - ".github/workflows/infra.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: infra
+
+env:
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
+  TERRAFORM_VERSION: "1.17.3"
+  TF_VAR_region: ${{ vars.AWS_REGION }}
+  TF_VAR_node_instance_profile: ${{ vars.NODE_INSTANCE_PROFILE }}
+  TF_VAR_subnet_id: ${{ vars.NODE_SUBNET_ID }}
+  TF_VAR_security_group_id: ${{ vars.NODE_SECURITY_GROUP_ID }}
+  # The node installs Flux from this commit (validated as a 40-character SHA).
+  TF_VAR_git_commit: ${{ github.sha }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - name: fmt
+        run: terraform fmt -check -recursive -diff
+      - name: validate (infra, bootstrap)
+        run: |
+          for dir in . bootstrap; do
+            terraform -chdir="$dir" init -backend=false -lockfile=readonly >/dev/null
+            terraform -chdir="$dir" validate -no-color
+          done
+
+  plan:
+    needs: validate
+    # Dependabot and fork pull requests get no repository secrets: they stop at validate.
+    if: >-
+      github.event_name == 'pull_request' && vars.AWS_ENABLED == 'true'
+      && github.actor != 'dependabot[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    # A newer push to the same PR replaces the plan; the S3 lock keeps plan and apply apart.
+    concurrency:
+      group: terraform-plan-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+          role-session-name: gha-plan-${{ github.run_id }}
+      - name: init
+        env:
+          BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          REGION: ${{ vars.AWS_REGION }}
+        run: terraform init -lockfile=readonly -backend-config="bucket=$BUCKET" -backend-config="region=$REGION"
+      - name: plan
+        run: |
+          terraform plan -lock-timeout=5m -no-color -out=tfplan >/dev/null 2>"$RUNNER_TEMP/tf-err.txt" || {
+            # Errors are public too: mask instance IDs before they reach the log.
+            sed -E 's/i-[0-9a-f]{8,17}/i-<redacted>/g' "$RUNNER_TEMP/tf-err.txt" >&2; exit 1; }
+          {
+            echo "## terraform plan"
+            terraform show -json tfplan | jq -r '
+              [(.resource_changes // [])[] | select(.change.actions != ["no-op"])
+               | "- `\(.change.actions | join("+"))` \(.address)"]
+              | if length == 0 then "No changes." else .[] end'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  apply:
+    needs: validate
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      && vars.AWS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: infra
+    # One apply at a time across infra, session and reaper, never cancelled half-way.
+    concurrency:
+      group: terraform-project44
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.APPLY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+          role-session-name: gha-apply-${{ github.run_id }}
+      - name: init
+        env:
+          BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          REGION: ${{ vars.AWS_REGION }}
+        run: terraform init -lockfile=readonly -backend-config="bucket=$BUCKET" -backend-config="region=$REGION"
+      - name: plan
+        run: |
+          terraform plan -lock-timeout=5m -no-color -out=tfplan >/dev/null 2>"$RUNNER_TEMP/tf-err.txt" || {
+            # Errors are public too: mask instance IDs before they reach the log.
+            sed -E 's/i-[0-9a-f]{8,17}/i-<redacted>/g' "$RUNNER_TEMP/tf-err.txt" >&2; exit 1; }
+          {
+            echo "## terraform plan"
+            terraform show -json tfplan | jq -r '
+              [(.resource_changes // [])[] | select(.change.actions != ["no-op"])
+               | "- `\(.change.actions | join("+"))` \(.address)"]
+              | if length == 0 then "No changes." else .[] end'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: apply
+        run: |
+          started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          terraform apply -lock-timeout=5m -no-color tfplan >/dev/null 2>"$RUNNER_TEMP/tf-err.txt" || {
+            # Errors are public too: mask instance IDs before they reach the log.
+            sed -E 's/i-[0-9a-f]{8,17}/i-<redacted>/g' "$RUNNER_TEMP/tf-err.txt" >&2; exit 1; }
+          # The summary is public: the node state only, no instance ID.
+          echo "## Applied ($started): node_enabled=$(terraform output -raw node_enabled)" >> "$GITHUB_STEP_SUMMARY"

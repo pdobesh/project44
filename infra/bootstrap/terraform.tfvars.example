@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+github_owner = "your-github-user"
+github_repo  = "project44"
+# Immutable OIDC subject (check: gh api repos/<owner>/<repo>/actions/oidc/customization/sub)
+github_owner_id = 123456789  # gh api users/<owner> --jq .id
+github_repo_id  = 987654321  # gh api repos/<owner>/<repo> --jq .id
+budget_email = "you@example.com"
+# Your own IAM user (aws sts get-caller-identity with your profile): the only principal
+# that may assume <project>-rl-operator.
+operator_principal_arn = "arn:aws:iam::<account-id>:user/<your-user>"
+# Besides operator_principal_arn, who may read, overwrite or delete backups and change the
+# backup bucket's protection. Whoever applies this bootstrap must be one of them.
+# backup_extra_admin_arns = ["arn:aws:iam::<account-id>:user/tf-admin"]
+# region     = "eu-north-1"
+# budget_usd = 5

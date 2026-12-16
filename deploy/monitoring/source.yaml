@@ -1,0 +1,17 @@
+# The kube-prometheus-stack chart, pulled by source-controller from the chart's OCI
+# registry and pinned by digest: the tag 96.2.2 names it, the digest is what Flux
+# fetches, so a re-pushed tag changes nothing here.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: kube-prometheus-stack
+  namespace: monitoring
+spec:
+  interval: 1h
+  url: oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
+  ref:
+    tag: 96.2.2
+    digest: sha256:44fc974e9283b7a5a9627085c28285a1d0e2c08c8806e58c9e5eabcd0a0d96ca
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy

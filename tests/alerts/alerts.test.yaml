@@ -1,0 +1,145 @@
+# promtool unit tests for deploy/alerts/rules.yaml. The "monitoring" workflow writes the
+# PrometheusRule's spec next to this file as rules.yaml and runs
+#   promtool test rules alerts.test.yaml
+#
+# Every case has the same shape: healthy until 5m, the condition starts at 5m30s (the
+# first evaluation that sees it), the alert is pending at 6m and fires at 6m30s,
+# exactly "for: 1m" after its condition and not before. Series that look similar but
+# must not alert are part of each case.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 30s
+
+tests:
+  - name: AppHighErrorRate fires 1m after errors pass 5 %
+    interval: 30s
+    input_series:
+      - series: 'loadgen_requests_total{code="200"}'
+        values: '0+60x30'
+      - series: 'loadgen_requests_total{code="error"}'
+        values: '0x10 10+10x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AppHighErrorRate
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AppHighErrorRate
+        exp_alerts: []
+      - eval_time: 6m30s
+        alertname: AppHighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: More than 5 % of requests to the app fail
+              description: >-
+                Over the last minute more than 5 % of loadgen's requests to app:80/work
+                got an error status or no answer.
+              runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/app-high-error-rate.md
+
+  - name: AppHighErrorRate stays quiet below 5 %
+    interval: 30s
+    input_series:
+      - series: 'loadgen_requests_total{code="200"}'
+        values: '0+60x30'
+      - series: 'loadgen_requests_total{code="503"}'
+        values: '0+2x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AppHighErrorRate
+        exp_alerts: []
+
+  - name: AppPodRestarting fires 1m after an app container restart
+    interval: 30s
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="app",pod="app-1",container="app"}'
+        values: '0x10 1x20'
+      - series: 'kube_pod_container_status_restarts_total{namespace="app",pod="app-2",container="app"}'
+        values: '0x30'
+      # Not the app container: loadgen restarting is not this alert.
+      - series: 'kube_pod_container_status_restarts_total{namespace="app",pod="loadgen-1",container="loadgen"}'
+        values: '0x10 1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AppPodRestarting
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AppPodRestarting
+        exp_alerts: []
+      - eval_time: 6m30s
+        alertname: AppPodRestarting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app
+              pod: app-1
+            exp_annotations:
+              summary: App pod app-1 restarted
+              description: >-
+                The app container in pod app/app-1
+                restarted in the last 5 minutes.
+              runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/app-pod-restarting.md
+
+  - name: DrillFilesystemAlmostFull fires 1m after free space drops below 10 %
+    interval: 30s
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/var/lib/rl-drill",instance="node:9100"}'
+        values: '1e9x30'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/var/lib/rl-drill",instance="node:9100"}'
+        values: '5e8x10 5e7x20'
+      # Another filesystem just as full: only the drill mount is this alert.
+      - series: 'node_filesystem_size_bytes{mountpoint="/boot",instance="node:9100"}'
+        values: '1e9x30'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/boot",instance="node:9100"}'
+        values: '5e7x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DrillFilesystemAlmostFull
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DrillFilesystemAlmostFull
+        exp_alerts: []
+      - eval_time: 6m30s
+        alertname: DrillFilesystemAlmostFull
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              mountpoint: /var/lib/rl-drill
+              instance: node:9100
+            exp_annotations:
+              summary: Filesystem /var/lib/rl-drill has less than 10 % free
+              description: >-
+                The filesystem mounted at /var/lib/rl-drill on node:9100
+                has less than 10 % of its space available.
+              runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/drill-filesystem-almost-full.md
+
+  - name: TargetDown fires 1m after a target stops answering
+    interval: 30s
+    input_series:
+      - series: 'up{namespace="app",job="app",instance="10.42.0.10:8080"}'
+        values: '1x10 0x20'
+      - series: 'up{namespace="app",job="app",instance="10.42.0.11:8080"}'
+        values: '1x30'
+      - series: 'up{namespace="app",job="monitoring/loadgen",instance="10.42.0.12:8080"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TargetDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TargetDown
+        exp_alerts: []
+      - eval_time: 6m30s
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: app
+              job: app
+            exp_annotations:
+              summary: Targets of job app are down
+              description: >-
+                Prometheus cannot scrape one or more targets of job app
+                in namespace app.
+              runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/target-down.md

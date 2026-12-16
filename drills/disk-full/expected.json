@@ -1,0 +1,9 @@
+{
+  "drill": "disk-full",
+  "inject": "scripted",
+  "alerts": ["DrillFilesystemAlmostFull"],
+  "detect_from": "injected",
+  "detection_seconds": {"expected": 105, "max": 180},
+  "resolve_seconds": {"expected": 45, "max": 90},
+  "hypothesis": "node-exporter scrape (30 s) + rule evaluation (30 s) + for 1m: the alert fires 1.5 to 2 minutes after the filesystem is filled, and resolves within 1.5 minutes after the holder is stopped (next scrape and evaluation; no for clause on the way back)."
+}

@@ -1,0 +1,14 @@
+# Trivy allow-list. The image scan fails on HIGH and CRITICAL findings
+# except those listed here. Every entry needs:
+#   id          CVE or GHSA id
+#   statement   why it is acceptable (not reachable, no fix, mitigated by ...)
+#   expired_at  date (YYYY-MM-DD) after which the finding fails the build again
+# CI rejects entries without statement or expired_at.
+#
+# Example:
+# vulnerabilities:
+#   - id: CVE-2099-12345
+#     paths: ["usr/lib/x86_64-linux-gnu/libexample.so.1"]
+#     statement: "libexample is in the base image but never loaded by the service; no fix in Debian yet"
+#     expired_at: 2027-03-01
+vulnerabilities: []

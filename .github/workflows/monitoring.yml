@@ -1,0 +1,119 @@
+name: monitoring
+
+# Alert rules and scrape monitors (deploy/alerts), checked before Flux applies them:
+#   - only PrometheusRule, ServiceMonitor and PodMonitor, in namespace monitoring;
+#     monitors select namespace app only and use no credentials or TLS settings
+#     (the Kustomization "alerts" runs as monitoring-reconciler, which allows exactly
+#     these kinds there; this keeps their content narrow too);
+#   - every alert has for: 1m, a severity and a summary, a description and a
+#     runbook_url that points to a runbook in this repository;
+#   - promtool check rules, and promtool test rules (tests/alerts): each alert fires
+#     exactly 1 minute after its condition starts, not before.
+# Runs on every pull request, so "rules" can be a required check.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths: ["deploy/alerts/**", "tests/alerts/**", "runbooks/**", ".github/workflows/monitoring.yml"]
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: monitoring-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # promtool from the Prometheus release the cluster runs (HelmRelease values).
+  PROMETHEUS_VERSION: 3.17.0
+  # sha256 of prometheus-3.17.0.linux-amd64.tar.gz from the release's sha256sums.txt.
+  PROMETHEUS_SHA256: 9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
+
+jobs:
+  rules:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install promtool (checksum-verified)
+        run: |
+          f="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$f" \
+            "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/$f"
+          echo "$PROMETHEUS_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" --strip-components=1 \
+            "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+          "$RUNNER_TEMP/promtool" --version | head -1
+
+      - name: What deploy/alerts may contain
+        run: |
+          bad=0
+          err() { echo "::error file=deploy/alerts/kustomization.yaml::$1"; bad=1; }
+          # Local files only: a remote base would be fetched again by Flux later, after
+          # this check, and could have changed by then.
+          res=$(yq -r '(.resources // []) + (.components // []) | .[]' deploy/alerts/kustomization.yaml)
+          while read -r r; do
+            [[ "$r" =~ ^[a-z0-9-]+\.yaml$ && -f "deploy/alerts/$r" ]] || err "resource is not a local file: $r"
+          done <<<"$res"
+          others=$(yq -r 'keys | .[]' deploy/alerts/kustomization.yaml | sort | tr '\n' ' ')
+          [[ "$others" == "apiVersion kind resources " ]] || err "kustomization fields: $others"
+          render=$(kubectl kustomize deploy/alerts)
+
+          kinds=$(yq -r '.kind' <<<"$render" | grep -vx -- '---' | sort -u | tr '\n' ' ')
+          [[ "$kinds" == "PodMonitor PrometheusRule ServiceMonitor " ]] || err "unexpected kinds: $kinds"
+          ns=$(yq -r '.metadata.namespace' <<<"$render" | grep -vx -- '---' | sort -u | tr '\n' ' ')
+          [[ "$ns" == "monitoring " ]] || err "objects outside namespace monitoring: $ns"
+
+          # Monitors: namespace app only, plain scrapes (no credentials, TLS or proxy).
+          sel=$(yq -r 'select(.kind == "ServiceMonitor" or .kind == "PodMonitor")
+                | .metadata.name + " " + (.spec.namespaceSelector | to_json(0))' <<<"$render" | grep -vx -- '---')
+          while read -r name json; do
+            [[ "$json" == '{"matchNames":["app"]}' ]] || err "monitor $name selects namespaces $json"
+          done <<<"$sel"
+          spec_keys=$(yq -r 'select(.kind == "ServiceMonitor" or .kind == "PodMonitor") | .spec | keys | .[]' <<<"$render" \
+            | grep -vx -- '---' | sort -u | tr '\n' ' ')
+          [[ "$spec_keys" == "endpoints namespaceSelector podMetricsEndpoints selector " ]] \
+            || err "monitor spec fields: $spec_keys"
+          ep_keys=$(yq -r 'select(.kind == "ServiceMonitor" or .kind == "PodMonitor")
+                    | (.spec.endpoints // []) + (.spec.podMetricsEndpoints // []) | .[] | keys | .[]' <<<"$render" \
+            | grep -vx -- '---' | sort -u | tr '\n' ' ')
+          [[ "$ep_keys" == "interval path port " ]] || err "monitor endpoint fields: $ep_keys"
+
+          # Alerts: for 1m, severity, summary, description, a runbook that exists.
+          n=0
+          while IFS=$'\t' read -r alert for sev summary desc url; do
+            n=$((n + 1))
+            [[ "$for" == 1m ]] || err "$alert: for is '$for', not 1m"
+            [[ "$sev" =~ ^(warning|critical)$ ]] || err "$alert: severity '$sev'"
+            [[ -n "$summary" && "$summary" != null ]] || err "$alert: no summary"
+            [[ -n "$desc" && "$desc" != null ]] || err "$alert: no description"
+            if [[ "$url" =~ ^https://github\.com/pdobesh/project44/blob/main/(runbooks/[a-z0-9-]+\.md)$ ]]; then
+              [[ -f "${BASH_REMATCH[1]}" ]] || err "$alert: runbook ${BASH_REMATCH[1]} does not exist"
+            else
+              err "$alert: runbook_url '$url' is not a runbook in this repository"
+            fi
+          done < <(yq -r 'select(.kind == "PrometheusRule") | .spec.groups[].rules[] | select(has("alert"))
+                    | [.alert, .for, .labels.severity, .annotations.summary, .annotations.description,
+                       .annotations.runbook_url] | @tsv' <<<"$render" | grep -vxE -- '---|')
+          (( n >= 4 )) || err "expected at least 4 alerts, found $n"
+          echo "$n alerts checked"
+          exit $bad
+
+      - name: promtool check and test
+        run: |
+          # promtool reads the rule groups, which are the PrometheusRule's spec.
+          work="$RUNNER_TEMP/alerts"
+          mkdir -p "$work"
+          kubectl kustomize deploy/alerts | yq 'select(.kind == "PrometheusRule") | .spec' > "$work/rules.yaml"
+          cp tests/alerts/alerts.test.yaml "$work/"
+          "$RUNNER_TEMP/promtool" check rules "$work/rules.yaml"
+          cd "$work" && "$RUNNER_TEMP/promtool" test rules alerts.test.yaml

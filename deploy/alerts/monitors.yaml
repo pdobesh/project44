@@ -1,0 +1,37 @@
+# What Prometheus scrapes in namespace app.
+#
+# The app through its Service (ServiceMonitor): the scrape follows the Service's
+# targetPort, so a Service that points nowhere (the bad-release drill) shows up as a
+# target that is down, not only as failed client requests.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: app
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [app]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: app
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+---
+# loadgen has no Service: its pods are scraped directly.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: loadgen
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [app]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: loadgen
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

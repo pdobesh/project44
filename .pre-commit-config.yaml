@@ -1,0 +1,24 @@
+# Local gate before every commit: no secrets in staged changes.
+# Install once in WSL bash:  pre-commit install
+# Run over the whole tree:   pre-commit run --all-files
+
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
+    hooks:
+      # Uses the gitleaks binary installed in ~/.local/bin (no Go build). It reads
+      # .gitleaks.toml: the default rules plus account IDs, ARNs and personal e-mails.
+      # Without pass_filenames: false gitleaks gets file names as arguments and fails
+      # ("accepts at most 1 arg(s)"), as found in aws_devops.
+      - id: gitleaks-system
+        pass_filenames: false
+
+  # Drill evidence is public: refuse a commit with anything in results/ that
+  # tools/redact.py would still mask (prints file, line and kind, not the text).
+  - repo: local
+    hooks:
+      - id: results-redacted
+        name: results/ holds only redacted output
+        entry: python3 tools/redact.py --check
+        language: system
+        files: ^results/

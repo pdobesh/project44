@@ -1,0 +1,9 @@
+{
+  "drill": "oom-kill",
+  "inject": "scripted",
+  "alerts": ["AppPodRestarting"],
+  "detect_from": "injected",
+  "detection_seconds": {"expected": 105, "max": 180},
+  "resolve_seconds": {"expected": 330, "max": 420},
+  "hypothesis": "kube-state-metrics scrape (30 s) + rule evaluation (30 s) + for 1m: the alert fires 1.5 to 2 minutes after the kill. It resolves only when the restart leaves the 5-minute increase window, about 5.5 minutes after the kill, whatever cleanup does."
+}

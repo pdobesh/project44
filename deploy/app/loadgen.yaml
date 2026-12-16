@@ -1,0 +1,74 @@
+# Steady client traffic, so the error rate has a denominator and is seen from the
+# client's side: 2 requests per second to the Service app:80/work, counted by result
+# in loadgen_requests_total{code} ("200", another HTTP status, or "error" when no
+# response arrives, as in the bad-release drill). Same image as the app, pinned by the
+# same digest (kustomization.yaml), running a short script with the image's Python and
+# prometheus_client: no new image to build, attest or allow.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loadgen
+  namespace: app
+  labels:
+    app.kubernetes.io/name: loadgen
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: loadgen
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: loadgen
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: loadgen
+          image: ghcr.io/pdobesh/project44
+          command: ["/usr/bin/python", "-c"]
+          args:
+            - |
+              import time, urllib.error, urllib.request
+              from prometheus_client import Counter, start_http_server
+              URL = "http://app.app.svc/work?ms=20"
+              sent = Counter("loadgen_requests", "Requests loadgen sent to app:80/work, by result", ["code"])
+              for code in ("200", "error"):
+                  sent.labels(code)
+              start_http_server(8080)
+              while True:
+                  try:
+                      with urllib.request.urlopen(URL, timeout=2) as r:
+                          code = str(r.status)
+                  except urllib.error.HTTPError as e:
+                      code = str(e.code)
+                  except Exception:
+                      code = "error"
+                  sent.labels(code).inc()
+                  time.sleep(0.5)
+          ports:
+            - name: metrics
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          readinessProbe:
+            httpGet: { path: /metrics, port: metrics }
+            periodSeconds: 10

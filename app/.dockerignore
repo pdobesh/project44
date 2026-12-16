@@ -1,0 +1,4 @@
+*
+!requirements.txt
+!service/
+service/**/__pycache__

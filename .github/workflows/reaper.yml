@@ -1,0 +1,72 @@
+name: reaper
+
+# Nightly stop: terraform apply with node_enabled=false, so a forgotten node does not
+# run (and cost) overnight. When the node is already off this changes nothing.
+# Runs unattended in the environment "cleanup" (main only, no reviewers) with the
+# cleanup role, which can terminate tagged instances and write the state but cannot
+# create, start or change anything: if anything else drifted, the apply fails loudly.
+
+on:
+  schedule:
+    # 23:00 UTC = midnight / 1 am in Prague; 02:00 UTC again in case the first run was
+    # cancelled by a newer run in the same concurrency group.
+    - cron: "0 23 * * *"
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: infra
+
+env:
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
+  TERRAFORM_VERSION: "1.17.3"
+  TF_VAR_region: ${{ vars.AWS_REGION }}
+  TF_VAR_node_instance_profile: ${{ vars.NODE_INSTANCE_PROFILE }}
+  TF_VAR_subnet_id: ${{ vars.NODE_SUBNET_ID }}
+  TF_VAR_security_group_id: ${{ vars.NODE_SECURITY_GROUP_ID }}
+  TF_VAR_git_commit: ${{ github.sha }}
+
+jobs:
+  reap:
+    if: github.ref == 'refs/heads/main' && vars.AWS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: cleanup
+    concurrency:
+      group: terraform-project44
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.CLEANUP_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+          role-session-name: gha-reaper-${{ github.run_id }}
+      - name: init
+        env:
+          BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          REGION: ${{ vars.AWS_REGION }}
+        run: terraform init -lockfile=readonly -backend-config="bucket=$BUCKET" -backend-config="region=$REGION"
+      - name: apply node_enabled=false
+        run: |
+          started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          terraform apply -lock-timeout=5m -no-color -auto-approve -var="node_enabled=false" >/dev/null \
+            2>"$RUNNER_TEMP/tf-err.txt" || {
+            # Errors are public too: mask instance IDs before they reach the log.
+            sed -E 's/i-[0-9a-f]{8,17}/i-<redacted>/g' "$RUNNER_TEMP/tf-err.txt" >&2; exit 1; }
+          echo "## Reaper ($started): node_enabled=$(terraform output -raw node_enabled)" \
+            >> "$GITHUB_STEP_SUMMARY"
