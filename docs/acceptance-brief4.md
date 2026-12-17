@@ -20,11 +20,16 @@ the read-only `default` profile.
   - Check: `python3 tools/results_table.py --check` and the README table in "Disaster
     recovery" shows these numbers instead of `not measured yet`.
 
-- [ ] **`silent-stop` has one `detected: false` and one `detected: true` record.**
+- [ ] **`silent-stop` has two records with the rule, both detected.** (Changed from "one
+  `detected: false` and one `detected: true`": the rule was merged before any run and the
+  owner chose to keep it, PLAN.md risk 19. The run without the rule is not made; the README
+  says so.)
   - File: `results/<UTC time>-silent-stop-run{1,2}.json`.
-  - Check: `jq '{run, rule_present, detected, detection_seconds_from_inject, verdict}' results/*-silent-stop-run*.json`
-    shows run 1 with `rule_present: false`, `detected: false` and run 2 with
-    `rule_present: true`, `detected: true`.
+  - Check: `jq '{run, rule_present, detected, detection_seconds_from_last_success, verdict}' results/*-silent-stop-run*.json`
+    shows both runs with `rule_present: true`, `detected: true`, `verdict: pass`, and
+    `detection_seconds_from_last_success` between 960 and 1020.
+  - Check: in each run's `results/evidence/<run>/poll-firing.jsonl` no alert other than
+    `BackupTooOld` becomes active.
 
 - [ ] **`BackupTooOld` in `deploy/alerts/rules.yaml`, `runbooks/restore-db.md` and
   `runbooks/backup-too-old.md` are in `main`.**
@@ -69,8 +74,8 @@ the read-only `default` profile.
 
 - [ ] **`terraform test` in `infra/bootstrap` passes.**
   - Check (WSL): `terraform -chdir=infra/bootstrap init -backend=false && terraform -chdir=infra/bootstrap test`
-    reports every run as pass. The `infra` workflow runs `fmt` and `validate` only; it does
-    not run `terraform test`, so this check is a local one.
+    reports every run as pass. The `infra` workflow runs the same tests in its job
+    `validate` on every pull request that changes `infra/`.
 
 - [ ] **After `session.py stop` the backups are still there and the next start restores them
   (run 3).**

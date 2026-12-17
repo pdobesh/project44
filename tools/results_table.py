@@ -39,8 +39,8 @@ DR_PLAN = {
     "restore-db": {1: "warm node, inject right after prepare",
                    2: "warm node, inject 4 minutes after the backup",
                    3: "fresh node (session stopped and started)"},
-    "silent-stop": {1: "before the rule `BackupTooOld` exists (30 min window)",
-                    2: "with the rule"},
+    "silent-stop": {1: "with the rule (a run without it was not made)",
+                    2: "with the rule, repeated"},
 }
 DR_REQUIRED = {
     "restore-db": {"fresh_node", "instance_changed", "backup_at", "disaster_at", "verified_at",

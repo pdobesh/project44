@@ -4,8 +4,11 @@
 no error, no log line): the job is simply not run any more, and the last backup gets older.
 
 **Alert:** [`BackupTooOld`](../../runbooks/backup-too-old.md): the age of the last
-successful backup is over 900 s for 1 minute (PLAN.md D14, `for: 1m`). The rule is added
-after run 1, so run 1 shows what is noticed without it.
+successful backup is over 900 s for 1 minute (PLAN.md D14, `for: 1m`). Both runs have the
+rule. The plan had run 1 before the rule existed, to show what is noticed without it; the
+rule was merged with Phase 5, before any run, and the owner chose not to remove it again
+(PLAN.md risk 19). That run was not made; "Without the rule" below says what it would have
+shown and why.
 
 ## Hypothesis (written before the first run)
 
@@ -21,9 +24,16 @@ start of the last successful dump, `L`. Nothing runs after the stop, so the valu
 Example: the timer is stopped 205 s after the last backup. The alert fires at about
 990 − 205 = 785 s after `injected` (755 s to 815 s).
 
-Run 1, before the rule exists: nothing fires in the 30-minute window (1800 s, longer than
-the rule needs). The owner would only notice by looking at the newest object
-in the `backup` profile (its age), or the metric's age in the node evidence.
+### Without the rule (not measured)
+
+Nothing else in the cluster reacts to a stopped timer: no unit fails, no pod restarts, no
+target goes down, and no log line is written, so none of the other alerts can fire. Without
+`BackupTooOld` the owner would notice only by looking: the age of the newest object in the
+`backup` profile, or the metric's age in the node evidence. Each run records the evidence
+for this while the fault lasts: `verify-during` (`timer: inactive`, a growing
+`metric_age_seconds`) and the alert polls in `poll-firing`, where no alert other than
+`BackupTooOld` becomes active. It is an inference from those records, not a measurement of a
+run without the rule.
 
 ## Steps
 
@@ -47,8 +57,8 @@ in the `backup` profile (its age), or the metric's age in the node evidence.
 ## Runs (owner)
 
 ```bash
-python3 tools/drill.py silent-stop --run 1 --window 30m   # before the rule exists
-python3 tools/drill.py silent-stop --run 2                # with the rule (rules.yaml)
+python3 tools/drill.py silent-stop --run 1   # with the rule (deploy/alerts/rules.yaml)
+python3 tools/drill.py silent-stop --run 2   # the same again: is the detection time repeatable?
 ```
 
 `drill.py` checks that `BackupTooOld` is not already active, injects, polls `rl-evidence
@@ -59,15 +69,17 @@ alert has resolved. It writes `results/<UTC>-silent-stop-run<N>.json` (PLAN.md s
 (from Prometheus: pending's `activeAt` plus 1 minute), `detection_seconds_from_inject`,
 `detection_seconds_from_last_success`, `observation_window_seconds`, `recovered_at`,
 `resolved_at`, `verdict`. The verdict is `pass` when the run behaved as hypothesised:
-with the rule it fired within the window above (counted from the last success) and resolved; without the rule
-nothing fired in the window (run 1 stays in the results as it is: it is the finding).
+with the rule it fired within the window above (counted from the last success) and resolved.
+The tool also handles a run without the rule (`rule_present: false`: `pass` when nothing
+fired in the window), which this brief did not make.
 
 ## What to look at
 
-- Run 1: what you would have noticed, and when. Compare `metric_age_seconds` at the end
-  of the window with the 900 s the rule will use.
-- Run 2: `pending_at` and `firing_at` against the arithmetic above; the runbook's first
+- Both runs: `pending_at` and `firing_at` against the arithmetic above, and how far the two
+  runs differ (the evaluation lag is the only part that should vary); the runbook's first
   step (the `backup` profile) shows the timer inactive.
+- `poll-firing` before the alert: what you would have noticed without it, and when (nothing
+  but the growing age).
 - After `cleanup`: `verify` shows the timer active, a small age and the alert inactive.
 
 ## Safety

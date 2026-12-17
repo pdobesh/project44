@@ -428,14 +428,17 @@ The owner runs both drills from WSL with a session running; the assistant does n
 ```bash
 cd /mnt/c/pokusy/project44
 python3 tools/drill.py restore-db --run 1            # runs 2 and 3: --run 2, --run 3 --fresh-node
-python3 tools/drill.py silent-stop --window 30m      # run 1, before the rule; run 2 after it
+python3 tools/drill.py silent-stop --run 1           # run 2 the same, both with the rule
 python3 tools/results_table.py                       # refresh the tables
 ```
 
 `restore-db` writes rows, waits for the next backup, writes five late rows, drops the
 database, restores with `--before` the recorded time, and polls the app until its checksum
-matches. `silent-stop` stops the timer and measures how long until `BackupTooOld` fires
-(the first run has no rule, and is kept as the record of what was missed). The steps, what
+matches. `silent-stop` stops the timer and measures how long until `BackupTooOld` fires,
+twice. A first run without the rule was planned, to record what is missed without it; the
+rule was merged before any run and was not removed again, so that run was not made (PLAN.md
+risk 19). Each run's alert polls before the alert fires show the same thing: nothing else
+reacts to a stopped timer. The steps, what
 each prints and the hypothesis are in [drills/README.md](drills/README.md) and in the
 README of each drill under `drills/restore-db/` and `drills/silent-stop/`. Records go to
 `results/<UTC time>-<drill>-run<N>.json` after `tools/redact.py`, with their evidence in
@@ -462,8 +465,8 @@ Generated from `results/*.json`; do not edit by hand.
 
 | Run | Setup | Detected | From last success | From inject | Verdict |
 |---|---|---|---|---|---|
-| 1 | before the rule `BackupTooOld` exists (30 min window) | not measured yet | not measured yet | not measured yet | not measured yet |
-| 2 | with the rule | not measured yet | not measured yet | not measured yet | not measured yet |
+| 1 | with the rule (a run without it was not made) | not measured yet | not measured yet | not measured yet | not measured yet |
+| 2 | with the rule, repeated | not measured yet | not measured yet | not measured yet | not measured yet |
 <!-- dr-results:end -->
 
 ### Limits

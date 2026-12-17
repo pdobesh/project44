@@ -23,7 +23,7 @@ shared helpers of the two backup drills are in [`node/drill-db-lib.sh`](../node/
 | `oom-kill` | a one-off pod drives one app container over its memory limit | `AppPodRestarting` |
 | `bad-release` | a merged change points the app Service at a port nothing listens on | `AppHighErrorRate`, `TargetDown` |
 | `restore-db` | the database `app` is dropped; it is restored from the newest backup before the disaster | none: RPO and RTO are measured |
-| `silent-stop` | the backup timer is stopped and nothing says so | `BackupTooOld` (the rule is added after run 1) |
+| `silent-stop` | the backup timer is stopped and nothing says so | `BackupTooOld` (both runs with the rule; see the drill's README) |
 
 `bad-release` is made on the node as drift (Flux's `app` suspended): the same change as
 a pull request is stopped by the required `flux` check. See its README.
