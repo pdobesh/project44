@@ -1,0 +1,95 @@
+# Acceptance: Brief 4 (restore drill)
+
+The checklist of [PLAN.md](../PLAN.md) section 10, with the way to check each item. Every box
+is unchecked until the owner has seen the check pass; a box is ticked in a pull request
+that links the run or the output, never before. (The older [acceptance.md](acceptance.md)
+is Brief 2's record.)
+
+Conventions for the commands: bash in WSL, from `/mnt/c/pokusy/project44`. `$BACKUP_BUCKET`,
+`$TF_STATE_BUCKET` and `$NODE_ROLE_ARN` are set in the owner's shell only; their values contain
+the account ID and are never committed or pasted into a pull request. "As `claude-ro`" means
+the read-only `default` profile.
+
+## From the brief
+
+- [ ] **Three `restore-db` runs with RTO and RPO in `results/`; one has `fresh_node: true`.**
+  - File: `results/<UTC time>-restore-db-run{1,2,3}.json`, evidence in `results/evidence/<run>/`.
+  - Check: `jq '{run, fresh_node, instance_changed, rpo_seconds, rto_seconds, verdict}' results/*-restore-db-run*.json`
+    shows three records, `verdict: pass`, `rpo_seconds` above 0 in each, and run 3 with
+    `fresh_node: true` and `instance_changed: true`.
+  - Check: `python3 tools/results_table.py --check` and the README table in "Disaster
+    recovery" shows these numbers instead of `not measured yet`.
+
+- [ ] **`silent-stop` has one `detected: false` and one `detected: true` record.**
+  - File: `results/<UTC time>-silent-stop-run{1,2}.json`.
+  - Check: `jq '{run, rule_present, detected, detection_seconds_from_inject, verdict}' results/*-silent-stop-run*.json`
+    shows run 1 with `rule_present: false`, `detected: false` and run 2 with
+    `rule_present: true`, `detected: true`.
+
+- [ ] **`deploy/alerts/backup.yaml`, `runbooks/restore-db.md` and `runbooks/backup-too-old.md`
+  are in `main`.**
+  - Check: `git fetch origin && for f in deploy/alerts/backup.yaml runbooks/restore-db.md runbooks/backup-too-old.md; do git cat-file -e "origin/main:$f" && echo "ok $f"; done`.
+  - Check: the `monitoring` workflow is green on `main` (it requires every `runbook_url` in
+    `deploy/alerts/` to point to an existing runbook and runs the promtool tests).
+
+- [ ] **No current object in the bucket is older than 7 days (plus S3's documented delay of
+  up to 24 h), and `backup-audit.yml` checks the same.**
+  - Check (as `claude-ro`, prints times only):
+    `aws s3api list-objects-v2 --bucket "$BACKUP_BUCKET" --prefix postgres/ --query 'Contents[].LastModified' --output text`
+    shows nothing older than 8 days.
+  - Check: `gh workflow run backup-audit.yml` (owner), then `gh run list --workflow backup-audit.yml --limit 3`
+    shows a green run; its log is only pass lines.
+
+- [ ] **No database password in git, the state, or workflow logs.**
+  - Git: `git log -p --all -S POSTGRES_PASSWORD -- . ':!PLAN.md' ':!*.md'` shows only
+    `secretKeyRef` references, never a value.
+  - History: `gitleaks git --config .gitleaks.toml --redact --no-banner .` (WSL) reports no leaks, and the
+    `secrets-scan` workflow is green on `main`.
+  - State (owner, as the admin profile): `terraform -chdir=infra show -no-color | grep -ci -e POSTGRES_PASSWORD -e postgres-auth`
+    and the same for `infra/bootstrap` print `0`.
+  - Logs: `grep -rniE 'kubeconfig|k3s\.yaml' .github/workflows` finds no step that uses a
+    kubeconfig, and `gitops.yml` never prints its kind Secret (read the run's log of
+    the job once).
+
+## Additional checks
+
+- [ ] **`restore` run twice: same checksum, exit 0 both times.**
+  - File: the `restore-db` run's `notes` and the `backup` evidence in `results/evidence/<run>/`.
+  - Check: the second `restore` on the warm node shows the same `checksum_after`, and the
+    `backup` profile lists a second object under `postgres/pre-restore/`.
+
+- [ ] **`iam simulate-principal-policy` for `project44-node`: `s3:DeleteObject` denied,
+  `s3:PutObject` outside `postgres/` denied, nothing on the state bucket.**
+  - Check (as `claude-ro` if it may run the simulator, otherwise the owner):
+    `aws iam simulate-principal-policy --policy-source-arn "$NODE_ROLE_ARN" --action-names s3:DeleteObject s3:PutObject s3:GetObject --resource-arns "arn:aws:s3:::$BACKUP_BUCKET/postgres/app/x" "arn:aws:s3:::$BACKUP_BUCKET/other/x" "arn:aws:s3:::$TF_STATE_BUCKET/x" --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output text`
+    (mask the account ID and bucket names before pasting the output anywhere).
+  - Also: `aws iam get-role-policy --role-name project44-node --policy-name backup-objects`
+    has no `Delete` allow.
+
+- [ ] **`terraform test` in `infra/bootstrap` passes.**
+  - Check (WSL): `terraform -chdir=infra/bootstrap init -backend=false && terraform -chdir=infra/bootstrap test`
+    reports every run as pass. The `infra` workflow runs `fmt` and `validate` only; it does
+    not run `terraform test`, so this check is a local one.
+
+- [ ] **After `session.py stop` the backups are still there and the next start restores them
+  (run 3).**
+  - File: the run 3 record: `fresh_node: true`, `instance_changed: true`, `verdict: pass`,
+    `backup_key` older than the new node's boot.
+  - Check: the `backup` evidence taken after the new session started lists the keys of the
+    session before.
+
+- [ ] **`BackupTooOld` stays inactive on a healthy node for a whole session, including the
+  first 20 minutes after boot.**
+  - File: `tests/alerts/backup.test.yaml` (promtool: does not fire on a fresh node before
+    the first backup), run by the `monitoring` workflow.
+  - Check (owner, live): `python3 tools/drill.py evidence alerts` at the start of a session,
+    after 25 minutes and before `session.py stop` shows no `BackupTooOld`.
+
+## Phase checkpoints still to confirm
+
+- [ ] `backup-audit.yml` green on a manual run (Phase 8).
+- [ ] The security agent has been run on the whole tree and the GitHub settings (Phase 8).
+- [ ] The understanding check ([understanding-check.md](understanding-check.md)) has been
+  done by the owner.
+- [ ] Owner decision recorded: when to empty and delete the backup bucket (before the
+  account closes; the Free plan ends 2027-05-09 at the latest).

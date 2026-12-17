@@ -343,6 +343,136 @@ Seconds: median (min–max). Generated from `results/*.json`; do not edit by han
 | – | – | 0 | – | – | – | – | – |
 <!-- results:end -->
 
+## Disaster recovery
+
+Brief 4 puts PostgreSQL in the cluster (namespace `db`, `postgres-0`) and treats the loss of
+its data as the failure to rehearse. The node is new at every session, so its volume is
+gone at every `session.py stop`: the backups in S3 are the only copy that survives. The
+reasoning for backing up from the node and not from a pod is in
+[ADR 0004](docs/adr/0004-node-level-backup.md).
+
+### RPO and RTO as measured here
+
+| Term | Meaning in this repository |
+|---|---|
+| **RPO** (recovery point objective: how much data may be lost) | `T_disaster − T_backup`. `T_backup` is the dump's start time, which is in the key of the backup that was restored. `T_disaster` is the moment the drill drops the database. |
+| **RTO** (recovery time objective: how long the service may be down) | `T_verified − T_disaster`. `T_verified` is the first moment the app's `/items/checksum` answers 200 with the checksum of the restored backup. |
+
+Both are computed by `tools/drill.py` from timestamps taken on the node, never by hand. A
+run passes only when the restored checksum equals the checksum of the backup that was
+written before the disaster, and the rows lost are exactly the "late rows" the drill wrote
+after that backup. The loss the RPO allows is therefore visible as rows, not only as seconds.
+
+| Target | Value | Why |
+|---|---|---|
+| RPO | 5 minutes | The timer interval. Worst case is the interval plus the duration of one dump; the dump duration has not been measured yet. |
+| RTO, node running | 15 minutes | Restore, then the app answers with the restored data. |
+| RTO, fresh node | 30 minutes | Includes node start, Flux, and two owner approvals, which the record states separately. |
+
+The targets were set before any drill ran. Who sets them in a company, and what a
+1-hour or a 1-minute target would change, is part of the
+[understanding check](docs/understanding-check.md).
+
+### What is backed up, and where
+
+- The database `app`, as a plain SQL dump (`pg_dump`, no owners or privileges, gzipped) with
+  a SHA-256 file beside it. Nothing else: not the cluster, not the volume, not the Secrets.
+- A systemd timer on the node starts a backup 4 minutes after boot and then every 5
+  minutes. The dump is taken inside the PostgreSQL pod and uploaded with the node's
+  instance profile; pods have no AWS credentials, and the backup never reads the database
+  password. Only a successful run updates the metric that the alert `BackupTooOld` watches.
+- Keys are `postgres/app/app-<UTC time>.sql.gz` and `….sha256`, one pair per run. A copy of
+  the current database taken before a restore goes under `postgres/pre-restore/`.
+- The bucket is created by the owner's bootstrap, so no pull request or CI role can change
+  it. Its name contains the account ID, so it is not in the repository: the node derives it
+  from its own identity, and the workflows read it only from a secret.
+  - Versioning is on, and objects expire after 7 days (noncurrent versions after 1 day).
+  - Everything is encrypted with SSE-S3, public access is blocked, ACLs are off, and
+    plain-HTTP requests are refused.
+  - Writes are create-only: a request that would overwrite a key is refused, because in a
+    versioned bucket an overwrite would turn the old dump into a version that the lifecycle
+    deletes.
+  - Only the node and the owner can read dumps. Only the owner can delete anything or change
+    the bucket's protection; the node's role has an explicit deny on deletes.
+- [`backup-audit.yml`](.github/workflows/backup-audit.yml) checks these settings every week
+  and on demand, on `main` only, with a read-only role that can list keys but never read a
+  dump. Its log and summary hold one pass or FAIL line per check, nothing else.
+
+### How a restore works
+
+`node/restore.sh --before <UTC time> [--yes]` restores the newest backup taken before the
+given time. There is no default for `--before`: the script never restores "to now", because
+on a fresh node the newest dumps are those of an empty database. Without `--yes` it only
+prints the backup it would use and exits with code 2. With `--yes` it:
+
+1. stops the backup timer and waits for a backup that is running (both scripts take one
+   lock); on any exit it releases the lock, starts the timer again if it was running and
+   removes its temporary directory;
+2. lists only `postgres/app/`, accepts only keys of the expected name, skips a key whose
+   upload time is more than 10 minutes away from the time in its name, and stops on a
+   listing it cannot parse;
+3. downloads the chosen dump and checks its SHA-256 file, the gzip stream and pg_dump's
+   completion line before it touches the database;
+4. copies the current database to `postgres/pre-restore/` if it exists;
+5. loads the dump into a new database `app_restore` in one transaction, then drops `app` and
+   renames `app_restore` to `app`, and prints the rows and the checksum.
+
+A failed load changes nothing, and running it twice gives the same database. The commands
+for an incident are in [runbooks/restore-db.md](runbooks/restore-db.md); the alert for a
+backup that stopped is [runbooks/backup-too-old.md](runbooks/backup-too-old.md).
+
+### How the drills are run
+
+The owner runs both drills from WSL with a session running; the assistant does not.
+
+```bash
+cd /mnt/c/pokusy/project44
+python3 tools/drill.py restore-db --run 1            # runs 2 and 3: --run 2, --run 3 --fresh-node
+python3 tools/drill.py silent-stop --window 30m      # run 1, before the rule; run 2 after it
+python3 tools/results_table.py                       # refresh the tables
+```
+
+`restore-db` writes rows, waits for the next backup, writes five late rows, drops the
+database, restores with `--before` the recorded time, and polls the app until its checksum
+matches. `silent-stop` stops the timer and measures how long until `BackupTooOld` fires
+(the first run has no rule, and is kept as the record of what was missed). The steps, what
+each prints and the hypothesis are in [drills/README.md](drills/README.md) and in the
+README of each drill under `drills/restore-db/` and `drills/silent-stop/`. Records go to
+`results/<UTC time>-<drill>-run<N>.json` after `tools/redact.py`, with their evidence in
+`results/evidence/`.
+
+### Results
+
+The table is generated from `results/*.json` by `tools/results_table.py`, and the
+`drills` workflow fails if it differs. A run without a record shows `not measured yet`:
+there are no numbers here that no drill produced.
+
+<!-- dr-results:begin (tools/results_table.py) -->
+Generated from `results/*.json`; do not edit by hand.
+
+**`restore-db`** (seconds)
+
+| Run | Setup | Fresh node | RPO | RTO | Rows lost / late rows | Verdict |
+|---|---|---|---|---|---|---|
+| 1 | warm node, inject right after prepare | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| 2 | warm node, inject 4 minutes after the backup | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| 3 | fresh node (session stopped and started) | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+
+**`silent-stop`** (seconds)
+
+| Run | Setup | Detected | From last success | From inject | Verdict |
+|---|---|---|---|---|---|
+| 1 | before the rule `BackupTooOld` exists (30 min window) | not measured yet | not measured yet | not measured yet | not measured yet |
+| 2 | with the rule | not measured yet | not measured yet | not measured yet | not measured yet |
+<!-- dr-results:end -->
+
+### Limits
+
+One node is one point of backup, and the alert runs on that node too, so a dead node raises
+none. A restore cannot go to a moment between two dumps (no point-in-time recovery).
+Dumps exist only while a session runs, for at most 7 days. What production would do instead
+is in ADR 0004.
+
 ## Deploying a new image (owner)
 
 Every push to `main` that changes `app/` publishes an image and prints its digest in the

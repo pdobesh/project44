@@ -1,0 +1,127 @@
+name: backup-audit
+
+# Weekly, read-only check that the backup bucket still has the protections PLAN.md D3-D6
+# describe: versioning, SSE-S3, public access block, ownership, the four Deny statements
+# of the bucket policy (and no Allow), the 7-day lifecycle, and no current object older
+# than 8 days under postgres/ (7 days + 24 h for S3's delay in expiring objects).
+#
+# - Role project44-gha-audit (secret AUDIT_ROLE_ARN): trusted only for this workflow file
+#   on main. It reads the bucket's settings and lists keys; it can never read a dump.
+# - Not a pull request workflow: only a schedule and a manual run, and the job runs only
+#   on main. A pull request cannot run it, change what it runs against, or get its role.
+# - The log and the job summary are public. They hold one pass or FAIL line per check,
+#   named by the check, and nothing else: no bucket name, key, ARN, policy text or API
+#   response. API errors are discarded and reported as a fixed FAIL line.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays, 05:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: backup-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    # Like reaper.yml: nothing runs before the owner has applied the bootstrap and set AWS_ENABLED.
+    if: github.ref == 'refs/heads/main' && vars.AWS_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AUDIT_ROLE_ARN }}
+          aws-region: eu-north-1
+          mask-aws-account-id: true
+          role-session-name: gha-backup-audit-${{ github.run_id }}
+
+      # The secret is masked by GitHub already; this keeps it masked if it ever appears in
+      # a form GitHub does not recognise (a substring, a changed case in a tool's output).
+      - name: Mask the bucket name
+        env:
+          BUCKET: ${{ secrets.BACKUP_BUCKET }}
+        run: |
+          set -euo pipefail
+          [[ -n "$BUCKET" ]] || { echo "FAIL: secret BACKUP_BUCKET is not set"; exit 1; }
+          echo "::add-mask::$BUCKET"
+
+      - name: Audit the backup bucket
+        env:
+          BUCKET: ${{ secrets.BACKUP_BUCKET }}
+          # 8 days: the 7-day lifecycle plus 24 h, because S3 expires objects with a delay.
+          MAX_AGE_SECONDS: "691200"
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$BUCKET"
+          failed=0
+
+          pass() { echo "pass: $1"; echo "- pass: $1" >> "$GITHUB_STEP_SUMMARY"; }
+          fail() { echo "FAIL: $1"; echo "- FAIL: $1" >> "$GITHUB_STEP_SUMMARY"; failed=1; }
+
+          # JSON of one API call; empty when the call fails. The error text is discarded:
+          # it can name the bucket or the role.
+          get() { aws "$@" --bucket "$BUCKET" --output json 2>/dev/null || true; }
+
+          # check <name> <json> <jq filter>: pass when the filter is true for the JSON.
+          # A failed call (empty JSON), a missing field or a jq error all count as FAIL.
+          check() {
+            if [[ -n "$2" ]] && jq -e "$3" <<<"$2" >/dev/null 2>&1; then pass "$1"; else fail "$1"; fi
+          }
+
+          echo "## Backup bucket audit" >> "$GITHUB_STEP_SUMMARY"
+
+          check "versioning is Enabled" \
+            "$(get s3api get-bucket-versioning)" '.Status == "Enabled"'
+
+          check "default encryption is SSE-S3 (AES256)" \
+            "$(get s3api get-bucket-encryption)" \
+            '[.ServerSideEncryptionConfiguration.Rules[].ApplyServerSideEncryptionByDefault.SSEAlgorithm] == ["AES256"]'
+
+          pab=$(get s3api get-public-access-block)
+          for flag in BlockPublicAcls IgnorePublicAcls BlockPublicPolicy RestrictPublicBuckets; do
+            check "public access block: $flag" "$pab" ".PublicAccessBlockConfiguration.$flag == true"
+          done
+
+          check "object ownership is BucketOwnerEnforced" \
+            "$(get s3api get-bucket-ownership-controls)" \
+            '[.OwnershipControls.Rules[].ObjectOwnership] == ["BucketOwnerEnforced"]'
+
+          # The rule applies to the whole bucket: no prefix, tag or "and" filter.
+          whole='((.Filter // {}) | (.Prefix // "") == "" and (has("Tag") | not) and (has("And") | not)) and ((.Prefix // "") == "")'
+          lifecycle=$(get s3api get-bucket-lifecycle-configuration)
+          check "lifecycle: current objects expire after 7 days" "$lifecycle" \
+            "any(.Rules[]; .Status == \"Enabled\" and .Expiration.Days == 7 and $whole)"
+          check "lifecycle: noncurrent versions expire after 1 day" "$lifecycle" \
+            "any(.Rules[]; .Status == \"Enabled\" and .NoncurrentVersionExpiration.NoncurrentDays == 1 and $whole)"
+          check "lifecycle: expired delete markers are removed" "$lifecycle" \
+            "any(.Rules[]; .Status == \"Enabled\" and .Expiration.ExpiredObjectDeleteMarker == true and $whole)"
+
+          # The policy comes back as a JSON string inside the response. It is held in a
+          # shell variable and read by jq only; it is never printed.
+          policy=$(get s3api get-bucket-policy | jq -r '.Policy // empty' 2>/dev/null || true)
+          for sid in DenyInsecureTransport NobodyOverwrites OnlyNodeAndOwnerReadDumps OnlyTheOwnerDeletesOrUnprotects; do
+            check "bucket policy has Deny statement $sid" "$policy" \
+              "[.Statement] | flatten | any(.[]; .Sid == \"$sid\" and .Effect == \"Deny\")"
+          done
+          check "bucket policy has no Allow statement" "$policy" \
+            '[.Statement] | flatten | all(.[]; .Effect != "Allow")'
+
+          # List only (s3:ListBucket on postgres/); no object is ever read. Nothing
+          # listed is an empty bucket, which is fine: backups exist only while a node runs.
+          times=$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix postgres/ \
+            --query 'Contents[].LastModified' --output json 2>/dev/null || true)
+          check "no current object under postgres/ is older than 8 days" "$times" \
+            "[.[]? | sub(\"\\\\.[0-9]+\"; \"\") | sub(\"\\\\+00:00\$\"; \"Z\") | fromdateiso8601
+              | select(. < (now - $MAX_AGE_SECONDS))] | length == 0"
+
+          if [[ "$failed" -ne 0 ]]; then echo "backup audit: at least one check failed"; exit 1; fi
+          echo "backup audit: all checks passed"
