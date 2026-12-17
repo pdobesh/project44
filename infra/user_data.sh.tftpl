@@ -193,4 +193,16 @@ k3s kubectl -n flux-system wait kustomization/app --for=condition=Ready --timeou
 k3s kubectl -n flux-system wait kustomization/monitoring --for=condition=Ready --timeout=900s \
   || k3s kubectl -n flux-system get kustomization,helmrelease -A
 
+# ---------------------------------------------------------------- backup timer
+# Last on purpose: a backup needs postgres-0, which Flux has just deployed. The units
+# come from the same commit as the scripts (/opt/rl/node/systemd, root:root, 0644 after
+# the chmod above); rl-backup.service runs /opt/rl/node/rl-backup.sh every 5 minutes
+# (PLAN.md D12, D16). The timer's first run is at once, because 4 minutes after boot
+# have passed.
+install -m 0644 -o root -g root -t /etc/systemd/system \
+  /opt/rl/node/systemd/rl-backup.service /opt/rl/node/systemd/rl-backup.timer
+systemctl daemon-reload
+systemctl enable --now rl-backup.timer
+echo "rl-backup.timer enabled"
+
 echo "bootstrap done $(date -Is)"

@@ -8,6 +8,7 @@ missing.
 |---|---|---|
 | `AppHighErrorRate` | critical | [app-high-error-rate.md](app-high-error-rate.md) |
 | `AppPodRestarting` | warning | [app-pod-restarting.md](app-pod-restarting.md) |
+| `BackupTooOld` | warning | [backup-too-old.md](backup-too-old.md) |
 | `DrillFilesystemAlmostFull` | warning | [drill-filesystem-almost-full.md](drill-filesystem-almost-full.md) |
 | `TargetDown` | warning | [target-down.md](target-down.md) |
 

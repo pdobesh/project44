@@ -5,7 +5,8 @@
 # Every case has the same shape: healthy until 5m, the condition starts at 5m30s (the
 # first evaluation that sees it), the alert is pending at 6m and fires at 6m30s,
 # exactly "for: 1m" after its condition and not before. Series that look similar but
-# must not alert are part of each case.
+# must not alert are part of each case. BackupTooOld has its own shape, explained above
+# its cases at the end.
 rule_files:
   - rules.yaml
 
@@ -143,3 +144,162 @@ tests:
                 Prometheus cannot scrape one or more targets of job app
                 in namespace app.
               runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/target-down.md
+
+  # ---------------------------------------------------------------- BackupTooOld
+  # for: 1m. time() is the seconds since the start of the test (the first sample is at
+  # 0), and the backup metric's VALUE is a Unix time, so in these cases a value of 300
+  # means "the last backup started at 5m". The alert is evaluated every 30s.
+  #
+  #   age = time() - 300 > 900   is first true at 1230 s (20m30s): at 1200 s the age is
+  #                              exactly 900, which is not "> 900"; at 1230 s it is 930
+  #   pending from 1230 s, for: 1m, so it fires at 1230 + 60 = 1290 s (21m30s), and is
+  #   still only pending at 21m (1260 s: 30 s into its 60 s).
+  #
+  # The second branch has no labels (absent() and on() carry none), so that alert has
+  # only the severity; the first branch keeps the series' instance and job.
+  - name: BackupTooOld fires 1m after the last backup is 15 minutes old
+    interval: 30s
+    input_series:
+      - series: 'rl_backup_last_success_timestamp_seconds{instance="node:9100",job="node-exporter"}'
+        values: '300x50'
+      # Booted at 0: long ago enough, but the metric exists, so the second branch is off.
+      - series: 'node_boot_time_seconds{instance="node:9100",job="node-exporter"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BackupTooOld
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: BackupTooOld
+        exp_alerts: []
+      - eval_time: 21m30s
+        alertname: BackupTooOld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node:9100
+              job: node-exporter
+            exp_annotations:
+              summary: No successful database backup in the last 15 minutes
+              description: >-
+                The newest successful backup of the database is older than 15 minutes, or
+                none has been recorded since the node booted more than 20 minutes ago.
+              runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/backup-too-old.md
+
+  # No metric at all, node booted at 0 (value 0): the second branch needs
+  # time() - 0 > 1200, first true at 1230 s; fires at 1230 + 60 = 1290 s (21m30s).
+  # At 20m (1200 s) the node is exactly 20 minutes old: not yet.
+  - name: BackupTooOld fires 1m after a node without any backup is 20 minutes old
+    interval: 30s
+    input_series:
+      - series: 'node_boot_time_seconds{instance="node:9100",job="node-exporter"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BackupTooOld
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: BackupTooOld
+        exp_alerts: []
+      - eval_time: 21m30s
+        alertname: BackupTooOld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: No successful database backup in the last 15 minutes
+              description: >-
+                The newest successful backup of the database is older than 15 minutes, or
+                none has been recorded since the node booted more than 20 minutes ago.
+              runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/backup-too-old.md
+
+  # A fresh node: booted at 0, the first backup finishes at 4m (240 s) and one more
+  # every 5 minutes (each value is the time of its backup, held for 10 samples). Before
+  # the first backup the metric is missing for 8 samples (0 to 210 s), the node is under
+  # 20 minutes old, so the guard keeps the alert quiet; afterwards the age stays under
+  # 5 minutes. Nothing fires, also not at 21m30s, when the missing-metric case above
+  # does.
+  - name: BackupTooOld stays quiet on a fresh node before and after its first backup
+    interval: 30s
+    input_series:
+      - series: 'rl_backup_last_success_timestamp_seconds{instance="node:9100",job="node-exporter"}'
+        values: '_x8 240x9 540x9 840x9 1140x9 1440x9 1740x9 2040x9 2340x9'
+      - series: 'node_boot_time_seconds{instance="node:9100",job="node-exporter"}'
+        values: '0x85'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BackupTooOld
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BackupTooOld
+        exp_alerts: []
+      - eval_time: 21m30s
+        alertname: BackupTooOld
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: BackupTooOld
+        exp_alerts: []
+
+  # A fresh node whose first backup has not happened yet and whose boot is under 20
+  # minutes old: the metric is missing, and the guard keeps the alert quiet, 19m30s
+  # (1170 s) after boot, and at 20m (1200 s, not yet "> 1200").
+  - name: BackupTooOld does not fire on a fresh node without a backup yet
+    interval: 30s
+    input_series:
+      - series: 'node_boot_time_seconds{instance="node:9100",job="node-exporter"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: BackupTooOld
+        exp_alerts: []
+      - eval_time: 19m30s
+        alertname: BackupTooOld
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: BackupTooOld
+        exp_alerts: []
+
+  # Resolves after a new success: as in the first case the alert fires at 1290 s
+  # (21m30s) and is still firing at 24m30s (1470 s, the last sample of the old value
+  # 300); the next sample, at 25m (1500 s), is a new success at 1500, the age is 0, the
+  # condition is false in that same evaluation and the alert is gone.
+  - name: BackupTooOld resolves after a new successful backup
+    interval: 30s
+    input_series:
+      - series: 'rl_backup_last_success_timestamp_seconds{instance="node:9100",job="node-exporter"}'
+        values: '300x49 1500x20'
+      - series: 'node_boot_time_seconds{instance="node:9100",job="node-exporter"}'
+        values: '0x70'
+    alert_rule_test:
+      - eval_time: 21m30s
+        alertname: BackupTooOld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node:9100
+              job: node-exporter
+            exp_annotations:
+              summary: No successful database backup in the last 15 minutes
+              description: >-
+                The newest successful backup of the database is older than 15 minutes, or
+                none has been recorded since the node booted more than 20 minutes ago.
+              runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/backup-too-old.md
+      - eval_time: 24m30s
+        alertname: BackupTooOld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: node:9100
+              job: node-exporter
+            exp_annotations:
+              summary: No successful database backup in the last 15 minutes
+              description: >-
+                The newest successful backup of the database is older than 15 minutes, or
+                none has been recorded since the node booted more than 20 minutes ago.
+              runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/backup-too-old.md
+      - eval_time: 25m
+        alertname: BackupTooOld
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: BackupTooOld
+        exp_alerts: []

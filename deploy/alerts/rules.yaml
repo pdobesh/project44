@@ -76,3 +76,30 @@ spec:
               Prometheus cannot scrape one or more targets of job {{ $labels.job }}
               in namespace {{ $labels.namespace }}.
             runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/target-down.md
+
+        # Availability of the data: the newest successful database backup is older than
+        # 15 minutes (900 s; the timer runs every 5 minutes, so about three runs missed),
+        # or no backup has ever been recorded although the node booted more than 20
+        # minutes ago. The metric is a Unix time written as the VALUE by node/rl-backup.sh
+        # into node-exporter's textfile collector (PLAN.md D13), only after a successful
+        # upload, so a failed or stopped backup leaves the old value and the age grows.
+        # The boot guard keeps a fresh node quiet until its first backup (about 4 minutes
+        # after boot, later if the cluster is still starting). Needs no label matcher: one
+        # node, and both series come from the same node-exporter; absent() and "on()"
+        # carry no labels, so the second branch alerts without instance or job. The
+        # 15 minutes already allow for about three missed runs; "for" stays 1m like the
+        # others (what the monitoring workflow requires).
+        - alert: BackupTooOld
+          expr: |
+            (time() - rl_backup_last_success_timestamp_seconds > 900)
+              or (absent(rl_backup_last_success_timestamp_seconds)
+                  and on() (time() - node_boot_time_seconds > 1200))
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: No successful database backup in the last 15 minutes
+            description: >-
+              The newest successful backup of the database is older than 15 minutes, or
+              none has been recorded since the node booted more than 20 minutes ago.
+            runbook_url: https://github.com/pdobesh/project44/blob/main/runbooks/backup-too-old.md

@@ -233,6 +233,7 @@ Ready (their kinds are CRDs from the chart), as `monitoring-reconciler`:
 |---|---|---|---|
 | `AppHighErrorRate` | over 5 % of `loadgen`'s requests in the last minute without a 2xx answer | critical | [app-high-error-rate](runbooks/app-high-error-rate.md) |
 | `AppPodRestarting` | an `app` container restarted in the last 5 minutes | warning | [app-pod-restarting](runbooks/app-pod-restarting.md) |
+| `BackupTooOld` | the newest successful database backup is older than 15 minutes, or none was recorded 20 minutes after boot | warning | [backup-too-old](runbooks/backup-too-old.md) |
 | `DrillFilesystemAlmostFull` | `/var/lib/rl-drill` has under 10 % free | warning | [drill-filesystem-almost-full](runbooks/drill-filesystem-almost-full.md) |
 | `TargetDown` | a scrape target of a job is down | warning | [target-down](runbooks/target-down.md) |
 
@@ -246,14 +247,14 @@ Ready (their kinds are CRDs from the chart), as `monitoring-reconciler`:
 - Latency (`http_request_duration_seconds`) and traffic are on dashboards, not alerted.
 - The `monitoring` workflow (job `rules`) checks the content of `deploy/alerts`: only
   these three kinds in `monitoring`, monitors for namespace `app` without credentials or
-  TLS settings, every alert with `for: 1m`, a severity, a summary, a description and a
-  `runbook_url` to an existing runbook; then `promtool check rules` and
-  `promtool test rules` with [`tests/alerts/`](tests/alerts/alerts.test.yaml): each
-  alert fires exactly one minute after its condition starts, not before, and similar
-  series that must not alert do not.
+  TLS settings, every alert with `for: 1m`, a severity, a
+  summary, a description and a `runbook_url` to an existing runbook; then
+  `promtool check rules` and `promtool test rules` with
+  [`tests/alerts/`](tests/alerts/alerts.test.yaml): each alert fires exactly one minute
+  after its condition starts, not before, and similar series that must not alert do not.
 - `gitops` checks in kind: the rules are loaded and healthy, the `app` and `loadgen`
   targets are up, `loadgen`'s successful requests reach Prometheus, and none of these
-  alerts fires on a healthy cluster.
+  alerts fires on a healthy cluster (`BackupTooOld` is not part of that check: kind has no backups).
 
 ## Drills over SSM (`node/`, `drills/`)
 
@@ -263,7 +264,7 @@ root. Nothing takes free-form input:
 | Document | Parameters | Runs |
 |---|---|---|
 | `project44-rl-drill` | `Drill` ∈ disk-full, oom-kill, bad-release; `Step` ∈ inject, verify, cleanup | `/opt/rl/node/drill.sh` → `drills/<drill>/<step>.sh` |
-| `project44-rl-evidence` | `Profile` ∈ cluster, pod, node, alerts, changes; `Pod` a DNS-1123 name, not starting with `-` (default `none`) | `/opt/rl/node/evidence.sh` |
+| `project44-rl-evidence` | `Profile` ∈ cluster, pod, node, alerts, changes, backup; `Pod` a DNS-1123 name, not starting with `-` (default `none`) | `/opt/rl/node/evidence.sh` |
 
 - The scripts come from the commit the session started at: user_data installs `node/`
   and `drills/` into `/opt/rl` (root only). A changed script needs a new session.
