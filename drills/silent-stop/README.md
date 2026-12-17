@@ -30,8 +30,8 @@ Nothing else in the cluster reacts to a stopped timer: no unit fails, no pod res
 target goes down, and no log line is written, so none of the other alerts can fire. Without
 `BackupTooOld` the owner would notice only by looking: the age of the newest object in the
 `backup` profile, or the metric's age in the node evidence. Each run records the evidence
-for this while the fault lasts: `verify-during` (`timer: inactive`, a growing
-`metric_age_seconds`) and the alert polls in `poll-firing`, where no alert other than
+for this while the fault lasts: `verify-during`, taken once after the alert fired
+(`timer: inactive`, `metric_age_seconds` above 900), and the alert polls in `poll-firing`, where no alert other than
 `BackupTooOld` becomes active. It is an inference from those records, not a measurement of a
 run without the rule.
 
