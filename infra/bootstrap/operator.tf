@@ -15,12 +15,20 @@ resource "aws_ssm_document" "drill" {
       Drill = {
         type          = "String"
         description   = "The drill."
-        allowedValues = ["disk-full", "oom-kill", "bad-release"]
+        allowedValues = ["disk-full", "oom-kill", "bad-release", "restore-db", "silent-stop"]
       }
       Step = {
         type          = "String"
-        description   = "The step."
-        allowedValues = ["inject", "verify", "cleanup"]
+        description   = "The step (prepare and restore exist for restore-db only)."
+        allowedValues = ["prepare", "inject", "restore", "verify", "cleanup"]
+      }
+      Before = {
+        type        = "String"
+        description = "restore-db restore: restore the newest backup that started before this UTC time; none = the time the inject step stored on the node."
+        default     = "none"
+        # Checked again by node/drill.sh. A quote, a space or a semicolon never matches,
+        # so the value cannot leave the single quotes of the command below.
+        allowedPattern = "^(none|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)$"
       }
     }
     mainSteps = [{
@@ -28,8 +36,11 @@ resource "aws_ssm_document" "drill" {
       name         = "drill"
       precondition = { StringEquals = ["platformType", "Linux"] }
       inputs = {
-        timeoutSeconds = "600"
-        runCommand     = ["/opt/rl/node/drill.sh '{{ Drill }}' '{{ Step }}'"]
+        # 900 s: the worst restore waits up to 240 s for a running backup (the lock),
+        # then downloads, saves the old database, loads the dump, and the drill waits up
+        # to 5 minutes for the app to answer again. The other steps take well under 600 s.
+        timeoutSeconds = "900"
+        runCommand     = ["/opt/rl/node/drill.sh '{{ Drill }}' '{{ Step }}' '{{ Before }}'"]
       }
     }]
   })
@@ -46,7 +57,7 @@ resource "aws_ssm_document" "evidence" {
       Profile = {
         type          = "String"
         description   = "What to collect."
-        allowedValues = ["cluster", "pod", "node", "alerts", "changes"]
+        allowedValues = ["cluster", "pod", "node", "alerts", "changes", "backup"]
       }
       Pod = {
         type           = "String"
