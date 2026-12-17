@@ -32,6 +32,7 @@ concurrency:
 jobs:
   flux:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -102,6 +103,21 @@ jobs:
           yq 'select(.kind == "GitRepository") | .spec.ref' "$f"
           echo "EXPECTED_SHA=$EXPECTED_SHA" >> "$GITHUB_ENV"
 
+      # k3s ships the StorageClass "local-path" that deploy/db asks for; kind calls the
+      # same provisioner's class "standard". Same provisioner (rancher.io/local-path),
+      # same behaviour, other name.
+      - name: StorageClass local-path (as k3s names it)
+        run: |
+          kubectl apply -f - <<'EOF'
+          apiVersion: storage.k8s.io/v1
+          kind: StorageClass
+          metadata:
+            name: local-path
+          provisioner: rancher.io/local-path
+          volumeBindingMode: WaitForFirstConsumer
+          reclaimPolicy: Delete
+          EOF
+
       - name: Install Flux (same script as the node)
         run: |
           echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -115,12 +131,34 @@ jobs:
             --from-literal=admin-user=admin \
             --from-file=admin-password=<(openssl rand -base64 24 | tr -d '\n') >/dev/null
 
+      # As user_data does on the node: one random password, written to a root-only file
+      # and read from there by kubectl (never an argument, never printed), a Secret
+      # postgres-auth in db (PostgreSQL's first start) and in app (the service). The
+      # password lives only in this cluster and on this runner.
+      - name: postgres-auth Secrets (as on the node)
+        run: |
+          for _ in $(seq 1 100); do
+            kubectl get namespace db >/dev/null 2>&1 && kubectl get namespace app >/dev/null 2>&1 && break
+            sleep 3
+          done
+          kubectl get namespace db app >/dev/null
+          (
+            umask 077
+            pw=$(mktemp)
+            trap 'rm -f -- "$pw"' EXIT
+            openssl rand -base64 32 | tr -d '\n' > "$pw"
+            for ns in db app; do
+              kubectl -n "$ns" create secret generic postgres-auth \
+                --from-file=POSTGRES_PASSWORD="$pw" >/dev/null
+            done
+          )
+
       # Flux may first apply main (the source before the patch), so wait for the
       # revision under test, not just for Ready.
-      - name: Flux applies policy, app, monitoring and alerts
+      - name: Flux applies policy, app, db, monitoring and alerts
         run: |
-          # Attempts of 3 s: monitoring pulls the chart and eight images.
-          for spec in policy:100 app:100 monitoring:300 alerts:100; do
+          # Attempts of 3 s: monitoring pulls the chart and eight images, db the postgres image.
+          for spec in policy:100 app:100 db:120 monitoring:300 alerts:100; do
             ks=${spec%%:*}
             ok=
             for _ in $(seq 1 "${spec##*:}"); do
@@ -135,6 +173,7 @@ jobs:
               kubectl -n flux-system get gitrepository,kustomization -o wide
               kubectl -n flux-system describe "kustomization/$ks"
               kubectl -n app get pods -o wide 2>/dev/null || true
+              kubectl -n db get statefulset,pods,pvc,events 2>/dev/null || true
               kubectl get helmrelease -A 2>/dev/null || true
               kubectl -n monitoring describe helmrelease kube-prometheus-stack 2>/dev/null | tail -30 || true
               kubectl get pods -n monitoring -o wide 2>/dev/null || true
@@ -208,6 +247,250 @@ jobs:
             [[ "$(can $denied)" == no ]] && ok "app-reconciler denied: $denied" || fail "app-reconciler allowed: $denied"
           done
 
+          exit $FAILED
+
+      # PostgreSQL as Flux applied it: the manifest as written, the identity it ran as,
+      # the volume, and the two ways in (local socket without a password, TCP with it).
+      - name: Check PostgreSQL
+        run: |
+          FAILED=0
+          ok()   { echo "PASS  $*"; }
+          fail() { echo "FAIL  $*"; FAILED=1; }
+          # As node/backup-lib.sh reaches it: exec into the container, local socket.
+          pg() { kubectl -n db exec postgres-0 -c postgres -- "$@"; }
+          render=$(kubectl kustomize deploy/db)
+
+          kubectl -n db rollout status statefulset/postgres --timeout=300s >/dev/null \
+            && ok "postgres-0 Ready" || fail "postgres-0 not Ready"
+
+          want=$(yq -N -r 'select(.kind == "StatefulSet") | .spec.template.spec.containers[0].image' <<<"$render")
+          got=$(kubectl -n db get pod postgres-0 -o jsonpath='{.spec.containers[0].image}')
+          [[ "$want" =~ ^docker\.io/library/postgres@sha256:[0-9a-f]{64}$ && "$got" == "$want" ]] \
+            && ok "postgres runs the digest from git: $got" || fail "postgres image '$got' != '$want'"
+
+          # The password comes from the Secret only: no literal value, not optional, no
+          # Secret in git.
+          [[ "$(yq -N -r 'select(.kind == "StatefulSet") | .spec.template.spec.containers[0].env[]
+                | select(.name == "POSTGRES_PASSWORD") | has("value")' <<<"$render")" == false ]] \
+            && ok "POSTGRES_PASSWORD has no literal value" || fail "POSTGRES_PASSWORD is a literal or missing"
+          [[ "$(yq -N -r 'select(.kind == "StatefulSet") | .spec.template.spec.containers[0].env[]
+                | select(.name == "POSTGRES_PASSWORD") | .valueFrom.secretKeyRef.name + "/" + .valueFrom.secretKeyRef.key
+                  + "/" + ((.valueFrom.secretKeyRef.optional // false) | tostring)' <<<"$render")" == "postgres-auth/POSTGRES_PASSWORD/false" ]] \
+            && ok "POSTGRES_PASSWORD from postgres-auth, not optional" || fail "POSTGRES_PASSWORD secretKeyRef is not postgres-auth/POSTGRES_PASSWORD (required)"
+          [[ -z "$(yq -N -r 'select(.kind == "Secret") | .metadata.name' <<<"$render")" ]] \
+            && ok "no Secret in deploy/db" || fail "deploy/db contains a Secret"
+
+          pss=$(kubectl get ns db -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')
+          [[ "$pss" == restricted ]] && ok "db enforces Pod Security restricted" || fail "db enforce=$pss"
+          [[ "$(kubectl get ns db -o jsonpath='{.metadata.labels.policy/digest-only}')" == true ]] \
+            && ok "db is selected by the digest-only policy" || fail "db lacks the digest-only label"
+          pvc=$(kubectl -n db get pvc data-postgres-0 -o jsonpath='{.status.phase} {.spec.resources.requests.storage} {.spec.storageClassName}')
+          [[ "$pvc" == "Bound 2Gi local-path" ]] && ok "volume: $pvc" || fail "volume: $pvc"
+          [[ "$(kubectl -n db get svc postgres -o jsonpath='{.spec.type} {.spec.ports[0].port}')" == "ClusterIP 5432" ]] \
+            && ok "Service postgres: ClusterIP 5432" || fail "Service postgres is not ClusterIP 5432"
+
+          # The container runs as 999 on a read-only root filesystem.
+          [[ "$(pg id -u)" == 999 ]] && ok "runs as uid 999" || fail "uid is not 999"
+          pg sh -c ': > /etc/ci-write-test' >/dev/null 2>&1 \
+            && fail "root filesystem is writable" || ok "root filesystem is read-only"
+
+          # Local socket: no password (the backup scripts rely on it; the image's default).
+          [[ "$(pg psql -U app -d app -Atc 'select 1' 2>/dev/null)" == 1 ]] \
+            && ok "psql over the local socket works without a password" || fail "psql over the local socket failed"
+          pg pg_dump --format=plain --no-owner --no-privileges -U app app 2>/dev/null | tail -n 3 | grep -q 'dump complete' \
+            && ok "pg_dump over the local socket works without a password" || fail "pg_dump over the local socket failed"
+          # TCP from the pod's own address (not loopback, which the image trusts): password required.
+          ip=$(kubectl -n db get pod postgres-0 -o jsonpath='{.status.podIP}')
+          pg psql -w -h "$ip" -U app -d app -Atc 'select 1' >/dev/null 2>&1 \
+            && fail "TCP connection without a password succeeded" || ok "TCP connection without a password refused"
+
+          # db-reconciler: its own namespace, three kinds, no Secrets.
+          sa=system:serviceaccount:flux-system:db-reconciler
+          can() { kubectl auth can-i --as="$sa" "$@" 2>/dev/null; }
+          for allowed in "create statefulsets -n db" "create services -n db" "create networkpolicies -n db"; do
+            # shellcheck disable=SC2086
+            [[ "$(can $allowed)" == yes ]] && ok "db-reconciler allowed: $allowed" || fail "db-reconciler cannot: $allowed"
+          done
+          for denied in "get secrets -n db" "create secrets -n db" "create pods -n db" "create deployments -n db" \
+                        "create statefulsets -n app" "create clusterrolebindings" "patch namespaces"; do
+            # shellcheck disable=SC2086
+            [[ "$(can $denied)" == no ]] && ok "db-reconciler denied: $denied" || fail "db-reconciler allowed: $denied"
+          done
+
+          exit $FAILED
+
+      # The service against the real database, the way the cluster reaches it: through
+      # the app's Service, with the password from the Secret the app's pods read.
+      - name: Check the service against PostgreSQL
+        run: |
+          FAILED=0
+          ok()   { echo "PASS  $*"; }
+          fail() { echo "FAIL  $*"; FAILED=1; }
+          PORT=18081
+          rows() { jq -c --arg n "$1" '[.. | objects | select(.name? == $n)] | length'; }
+
+          kubectl -n app rollout status deploy/app --timeout=180s >/dev/null \
+            && ok "app Ready (2 replicas read the password Secret)" || fail "app not Ready"
+          kubectl -n app port-forward svc/app "$PORT":80 >/dev/null 2>&1 &
+          PF=$!
+          trap 'kill $PF 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do curl -fs --max-time 10 "http://127.0.0.1:$PORT/health" >/dev/null && break; sleep 1; done
+
+          # The table is created on first use and the app retries until the database
+          # answers, so allow a few attempts.
+          name="ci-roundtrip-$GITHUB_RUN_ID-$RANDOM"
+          code=000
+          for _ in $(seq 1 10); do
+            code=$(curl -s -o "$RUNNER_TEMP/post.json" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+                     -d "{\"name\":\"$name\"}" "http://127.0.0.1:$PORT/items" || true)
+            [[ "$code" == 201 ]] && break
+            sleep 3
+          done
+          [[ "$code" == 201 ]] && ok "POST /items: 201" || fail "POST /items: $code"
+          [[ "$(rows "$name" <"$RUNNER_TEMP/post.json" 2>/dev/null)" -ge 1 ]] \
+            && ok "POST /items returns the row" || fail "POST /items did not return the row"
+
+          list=$(curl -fs --max-time 10 "http://127.0.0.1:$PORT/items?limit=1000" || true)
+          [[ "$(rows "$name" <<<"$list" 2>/dev/null)" -eq 1 ]] \
+            && ok "GET /items lists the row once" || fail "GET /items does not list the row exactly once"
+          sum=$(curl -fs --max-time 10 "http://127.0.0.1:$PORT/items/checksum" || true)
+          jq -e '.rows >= 1 and (.checksum | type == "string") and .max_id >= 1' <<<"$sum" >/dev/null 2>&1 \
+            && ok "GET /items/checksum: $(jq -c '{rows, max_id}' <<<"$sum")" || fail "GET /items/checksum: $sum"
+
+          # The data lives on the volume: deleting the pod loses nothing.
+          old=$(kubectl -n db get pod postgres-0 -o jsonpath='{.metadata.uid}')
+          kubectl -n db delete pod postgres-0 --wait=true >/dev/null
+          back=
+          for _ in $(seq 1 60); do
+            new=$(kubectl -n db get pod postgres-0 -o jsonpath='{.metadata.uid}' 2>/dev/null || true)
+            ready=$(kubectl -n db get pod postgres-0 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+            [[ -n "$new" && "$new" != "$old" && "$ready" == True ]] && { back=1; break; }
+            sleep 3
+          done
+          [[ -n "$back" ]] && ok "postgres-0 recreated and Ready" || fail "postgres-0 not Ready after deletion"
+          list=
+          for _ in $(seq 1 20); do
+            list=$(curl -fs --max-time 10 "http://127.0.0.1:$PORT/items?limit=1000" || true)
+            [[ -n "$list" ]] && break
+            sleep 3
+          done
+          [[ "$(rows "$name" <<<"$list" 2>/dev/null)" -eq 1 ]] \
+            && ok "the row survived the deletion of postgres-0" || fail "the row is gone after the deletion of postgres-0"
+          sum2=$(curl -fs --max-time 10 "http://127.0.0.1:$PORT/items/checksum" || true)
+          [[ "$(jq -r .checksum <<<"$sum")" == "$(jq -r .checksum <<<"$sum2")" ]] \
+            && ok "checksum unchanged after the deletion" || fail "checksum changed: $sum -> $sum2"
+
+          exit $FAILED
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # The service's own integration test (skipped unless PGHOST is set) against the
+      # database in kind, through kubectl port-forward. Last on purpose: the test may
+      # change the table. Through a port-forward the connection arrives from the pod's
+      # loopback, which the image trusts; the password path is the app check above.
+      - name: Integration test against PostgreSQL
+        working-directory: app
+        run: |
+          python -m pip install --require-hashes -r requirements.txt
+          python -m pip install --require-hashes -r requirements-dev.txt
+          PGPASSWORD=$(kubectl -n db get secret postgres-auth -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)
+          echo "::add-mask::$PGPASSWORD"
+          export PGPASSWORD
+          kubectl -n db port-forward pod/postgres-0 15432:5432 >/dev/null 2>&1 &
+          PF=$!
+          trap 'kill $PF 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do (exec 3<>/dev/tcp/127.0.0.1/15432) 2>/dev/null && break; sleep 1; done
+          out=$(PGHOST=127.0.0.1 PGPORT=15432 PGUSER=app PGDATABASE=app PGCONNECT_TIMEOUT=5 \
+                python -m pytest -rs -k test_round_trip_against_a_real_database 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          # Passed, not skipped.
+          grep -qE '(^|[ ,])1 passed' <<<"$out" && ! grep -qiE 'skipped' <<<"$out"
+
+      # NetworkPolicy: pods in namespace app reach postgres:5432, pods elsewhere do not.
+      # The probe is pg_isready from the postgres image itself (already on the node, by
+      # digest): exit 0 = accepting connections, 2 = no response. kind's default CNI
+      # may not enforce NetworkPolicy; the step finds out and says so instead of
+      # passing, see "enforcement".
+      - name: Check the NetworkPolicy of postgres
+        run: |
+          FAILED=0
+          ok()   { echo "PASS  $*"; }
+          fail() { echo "FAIL  $*"; FAILED=1; }
+          render=$(kubectl kustomize deploy/db)
+          img=$(yq -N -r 'select(.kind == "StatefulSet") | .spec.template.spec.containers[0].image' <<<"$render")
+          ip=$(kubectl -n db get svc postgres -o jsonpath='{.spec.clusterIP}')
+
+          # Static: what the policy in git says.
+          spec=$(yq -N -o=json -I=0 'select(.kind == "NetworkPolicy") | .spec' <<<"$render")
+          jq -e '.policyTypes == ["Ingress"] and (.ingress | length == 1)
+                 and (.ingress[0].from | length == 1)
+                 and .ingress[0].from[0].namespaceSelector.matchLabels == {"kubernetes.io/metadata.name": "app"}
+                 and (.ingress[0].from[0] | has("podSelector") | not) and (.ingress[0].from[0] | has("ipBlock") | not)
+                 and .ingress[0].ports == [{"protocol": "TCP", "port": 5432}]' <<<"$spec" >/dev/null \
+            && ok "policy in git: ingress only from namespace app, TCP 5432" || fail "policy in git is not 'only namespace app, TCP 5432': $spec"
+
+          probe() { # probe <namespace> <pod name>: prints pg_isready's exit code, or "none"
+            jq -n --arg ns "$1" --arg name "$2" --arg img "$img" --arg ip "$ip" '{
+                apiVersion: "v1", kind: "Pod", metadata: {name: $name, namespace: $ns},
+                spec: {restartPolicy: "Never", automountServiceAccountToken: false,
+                  securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, seccompProfile: {type: "RuntimeDefault"}},
+                  containers: [{name: "probe", image: $img, command: ["pg_isready", "-h", $ip, "-p", "5432", "-t", "5"],
+                    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}}]}}' \
+              | kubectl apply -f - >/dev/null
+            local code=none phase
+            for _ in $(seq 1 60); do
+              phase=$(kubectl -n "$1" get pod "$2" -o jsonpath='{.status.phase}')
+              if [[ "$phase" == Succeeded || "$phase" == Failed ]]; then
+                code=$(kubectl -n "$1" get pod "$2" -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}')
+                break
+              fi
+              sleep 2
+            done
+            kubectl -n "$1" delete pod "$2" --wait=false >/dev/null
+            echo "$code"
+          }
+
+          kubectl create namespace np-probe >/dev/null
+
+          # Control: a pod in namespace app gets through (so a "blocked" below is the policy).
+          c_app=$(probe app np-probe-allowed)
+          [[ "$c_app" == 0 ]] && ok "pod in namespace app reaches postgres:5432" || fail "pod in namespace app: pg_isready exit $c_app (0 expected)"
+
+          c_other=$(probe np-probe np-probe-denied)
+          verdict="not checked"
+          if [[ "$c_other" == 2 ]]; then
+            ok "pod in another namespace cannot reach postgres:5432 (pg_isready exit 2)"
+            verdict="enforced and verified"
+          elif [[ "$c_other" == 0 ]]; then
+            # It got through. Either the policy is wrong, or this cluster's CNI does not
+            # enforce NetworkPolicy at all. Tell them apart: empty the ingress rules
+            # (deny everything) and ask again from namespace app, then put them back.
+            orig=$(kubectl -n db get networkpolicy postgres-ingress -o jsonpath='{.spec.ingress}')
+            kubectl -n db patch networkpolicy postgres-ingress --type=json \
+              -p '[{"op":"replace","path":"/spec/ingress","value":[]}]' >/dev/null
+            c_deny=0
+            for i in 1 2 3 4; do
+              sleep 5
+              c_deny=$(probe app "np-probe-control-$i")
+              [[ "$c_deny" != 0 ]] && break
+            done
+            kubectl -n db patch networkpolicy postgres-ingress --type=json \
+              -p "[{\"op\":\"replace\",\"path\":\"/spec/ingress\",\"value\":$orig}]" >/dev/null
+            if [[ "$c_deny" == 0 ]]; then
+              echo "::warning::kind's CNI does not enforce NetworkPolicy: the deny rule was NOT verified in this run"
+              echo "SKIP  NetworkPolicy enforcement: a deny-all policy did not block either, so this cluster cannot enforce it; only the policy text in git was checked"
+              verdict="NOT enforced by this kind cluster, NOT verified (policy text only)"
+            else
+              fail "the cluster enforces NetworkPolicy, yet a pod in another namespace reached postgres:5432"
+              verdict="FAILED: policy lets other namespaces in"
+            fi
+          else
+            fail "pod in another namespace: pg_isready exit $c_other (2 expected)"
+          fi
+          kubectl delete namespace np-probe --wait=false >/dev/null || true
+          echo "- NetworkPolicy of postgres: $verdict" >> "$GITHUB_STEP_SUMMARY"
           exit $FAILED
 
       - name: Check monitoring

@@ -1,0 +1,134 @@
+# PostgreSQL 18 (official image, Debian trixie), one replica, data on a 2 Gi local-path
+# volume. Image 18.7-trixie, multi-arch index digest read from the registry on
+# 2026-12-17; a pull request moves it, always by digest, never by tag.
+#
+# Layout of the 18 image: VOLUME /var/lib/postgresql (not .../data as before 18) and
+# PGDATA=/var/lib/postgresql/18/docker. The volume is mounted on /var/lib/postgresql and
+# PGDATA is set explicitly, so a later image cannot move the data off the volume
+# unnoticed.
+#
+# Authentication: the image's entrypoint runs initdb with its defaults, so a client on
+# the local socket inside the pod needs no password (`kubectl exec ... pg_dump`, `psql`,
+# used by node/backup-lib.sh), while every TCP connection (the app) has to present the
+# password (the entrypoint appends `host all all all scram-sha-256`). Whoever can exec
+# into the pod can therefore read the database.
+#
+# Accepted risk (PLAN.md D10): POSTGRES_USER=app is the bootstrap superuser of the image, and
+# the service connects as that role. The service runs only constant, parameterised SQL and
+# the pod has no service account token, no IMDS access and a restricted profile. A separate
+# non-superuser role for the service is what production would do; here it would add grants
+# that every restore (a new database, no privileges) has to repeat.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: db
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  # Deleting the StatefulSet (or scaling it down) keeps the data volume.
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres
+    spec:
+      automountServiceAccountToken: false
+      # A Service named "postgres" would inject POSTGRES_* variables into the pods.
+      enableServiceLinks: false
+      # SIGINT (the image's stop signal) is a fast shutdown; give it time to checkpoint.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: app
+            - name: POSTGRES_USER
+              value: app
+            - name: PGDATA
+              value: /var/lib/postgresql/18/docker
+            # Only read by the first start, when the data directory is empty. The Secret
+            # is not optional: without it the pod does not start (no empty password).
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-auth
+                  key: POSTGRES_PASSWORD
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          # initdb and the first start take a while; liveness starts after this passes.
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-U", "app"]
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "app"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "app"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            # The unix socket and its lock file (the image's /run/postgresql).
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: run
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: postgres
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 2Gi

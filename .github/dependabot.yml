@@ -21,6 +21,18 @@ updates:
     cooldown:
       default-days: 7
 
+  # The PostgreSQL image in the StatefulSet (pinned by digest in the manifest).
+  - package-ecosystem: docker
+    directory: /deploy/db
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    # A new major version needs a new data directory and a dump/restore: never automatic.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: pip
     directory: /app
     schedule:

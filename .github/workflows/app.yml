@@ -201,6 +201,14 @@ jobs:
         run: |
           kind load docker-image "$LOCAL_IMAGE" --name ci
           kubectl apply -k deploy/app-ci
+          # The Deployment reads PGPASSWORD from the Secret postgres-auth (not optional):
+          # without it the pods wait in CreateContainerConfigError. There is no database in
+          # this job; a random value lets the pods start, and /health, /work and /metrics
+          # are what the smoke test checks.
+          pw="$(mktemp)"
+          trap 'rm -f "$pw"' EXIT
+          openssl rand -base64 32 | tr -d '\n' > "$pw"
+          kubectl -n app create secret generic postgres-auth --from-file=POSTGRES_PASSWORD="$pw" > /dev/null
 
       - name: Smoke test
         run: bash tools/ci-smoke.sh "$GITHUB_SHA"

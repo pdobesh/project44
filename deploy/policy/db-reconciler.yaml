@@ -1,0 +1,49 @@
+# The identity Flux uses for the Kustomization "db" (spec.serviceAccountName): it may
+# manage StatefulSets, Services and NetworkPolicies in namespace "db" and read the pods
+# for the health check, and nothing else. It cannot read or write Secrets (the database
+# password is created on the node, never by git), cannot create PVCs or pods itself (the
+# StatefulSet controller does) and touches nothing outside "db".
+#
+# Trivy flags the verbs on services and networkpolicies (KSV-0056); that is intended, the
+# same as for app-reconciler: Flux has to manage them. That the NetworkPolicy really limits
+# 5432 is checked by the flux job in gitops.yml, and no Secret is in deploy/db (verify-digest).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: db-reconciler
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: db-reconciler
+  namespace: db
+rules:
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Health checks (wait: true) read rollout state.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: db-reconciler
+  namespace: db
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: db-reconciler
+subjects:
+  - kind: ServiceAccount
+    name: db-reconciler
+    namespace: flux-system
