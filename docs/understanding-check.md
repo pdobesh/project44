@@ -17,11 +17,12 @@ and from the [README](../README.md) section "Disaster recovery", not from memory
      seconds; it protects availability, not the history; a backup is a separate, older copy
      that is kept and can be tested; it names the drill's own disaster as the example.
 
-3. **What did the first `silent-stop` run teach you about your alerts?**
-   - A good answer: quotes the run 1 record (`detected: false`, the window) and says what
-     was missed; a job that stops silently produces no failure to alert on, only an absence
-     of success, so the rule must measure the age of the last success and the absence of the
-     metric; what the owner would have noticed without the rule.
+3. **What did the `silent-stop` runs teach you about your alerts?**
+   - A good answer: quotes a run's alert polls before `BackupTooOld` fired (nothing else
+     reacted) and its detection time against the 960 to 1020 s window; a job that stops
+     silently produces no failure to alert on, only an absence of success, so the rule must
+     measure the age of the last success and the absence of the metric; what the owner would
+     have noticed without the rule; and why the planned run without the rule was not made.
 
 4. **Why does the backup run on the node and not in a pod?**
    - A good answer: pods cannot reach the node's credentials (hop limit 1) and should not;

@@ -4,6 +4,13 @@ PostgreSQL in the k3s cluster, backed up every 5 minutes from the node to S3, re
 script whose result is measured (RTO and RPO), and an alert that catches a backup job which
 stops silently.
 
+Status (2026-12-17): **code complete.** Phases 1–8 are merged to `main` (public repository
+`pdobesh/project44`), CI is green, and the GitHub settings (ruleset `protect-main`,
+environments `infra` and `cleanup`, rebase only) are in place. Open, all owner-run: the
+bootstrap apply and the GitHub secrets, one node session with the five drill runs, the
+results pull request, the acceptance list (`docs/acceptance-brief4.md`) and the
+understanding check. The paragraph below is the history of the planning stage.
+
 Status (2026-12-16): planning, rewritten against the real project43 (Brief 3) design.
 Phase 1 done on the code side: project43 `origin/main` at `64af9ec` (Brief 3 Phases 1–6
 merged) copied and renamed; repository created and first image built 2026-12-17; the owner's
@@ -392,22 +399,21 @@ age), `cleanup` (`systemctl start rl-backup.timer`, wait for the next success, a
 `expected.json`: alert `BackupTooOld`, expected detection
 `900 s − (inject_at − last_success_at) + 120 s + up to 60 s` (scrape and evaluation).
 
-Run 1, before the rule exists: `drill.py silent-stop --window 30m` polls `rl-evidence alerts`;
-nothing fires. Record `rule_present: false`, `detected: false`,
-`observation_window_seconds: 1800`, and what the owner *would* have noticed (only the age of
-the newest object in the `backup` profile). Kept as is.
+Originally planned: run 1 before the rule exists (`rule_present: false`, `detected: false`,
+a 30-minute window), then the rule, then run 2. As built, the rule `BackupTooOld` (D14) in
+`deploy/alerts/rules.yaml`, its cases in `tests/alerts/alerts.test.yaml` and
+`runbooks/backup-too-old.md` were merged with Phase 5, before any run, and the owner decided
+(2026-12-17, risk 19, option b) to keep them: **both runs have the rule.**
 
-Then the rule `BackupTooOld` (D14) in `deploy/alerts/rules.yaml`, its cases in
-`tests/alerts/alerts.test.yaml` and `runbooks/backup-too-old.md`. Merge; the rule is loaded
-and inactive while the timer runs. (As built, these were merged with Phase 5, before run 1:
-see the open decision about run 1 in section 13.)
-
-Run 2: same drill; record `pending_at`, `firing_at` (from Prometheus `ALERTS`),
+Runs 1 and 2: the same drill; record `pending_at`, `firing_at` (from Prometheus `ALERTS`),
 `detection_seconds` from inject and from the last success; `cleanup`; the alert resolves.
+What the owner would have noticed without the rule comes from the alert polls before the
+alert fires (nothing else reacts) and the `backup` profile; the README states that the run
+without the rule was not made.
 
-**Checkpoint:** `results/` holds one `detected: false` and one `detected: true` record for
-`silent-stop`; the rule, its tests and both runbooks are in `main`; no alert firing after
-`cleanup`; the rule stays inactive on a healthy node for a whole session.
+**Checkpoint:** `results/` holds two `detected: true` records for `silent-stop`, both within
+960 to 1020 s of the last success; the rule, its tests and both runbooks are in `main`; no
+alert firing after `cleanup`; the rule stays inactive on a healthy node for a whole session.
 
 ### Phase 8 — Documentation, audit, acceptance
 
@@ -501,7 +507,8 @@ One file per run: `results/<UTC yyyymmddTHHMMSSZ>-<drill>-run<N>.json`, written 
 ## 10. Acceptance checklist (from the brief)
 
 - [ ] Three `restore-db` runs with RTO and RPO in `results/`; one has `fresh_node: true`.
-- [ ] `silent-stop` has one `detected: false` and one `detected: true` record.
+- [ ] `silent-stop` has two records with the rule, both detected (the brief asked for one
+      `detected: false` run before the rule; not made, see risk 19).
 - [ ] `BackupTooOld` in `deploy/alerts/rules.yaml`, `runbooks/restore-db.md` and
       `runbooks/backup-too-old.md` are in `main`.
 - [ ] `aws s3api list-objects-v2` on the bucket (as `claude-ro`) shows no current object with
@@ -573,7 +580,7 @@ Free plan credit is the real budget.
 | 16 | S3 expiration lags a day or two. | The audit tolerates 24 h. |
 | 17 | Free plan credit runs out. | Sessions of two hours; drills batched; the credit checked before Phase 1. |
 | 18 | Two projects' resources collide in one account. | Every name carries `project44` (roles, documents, bucket, node); `rl-*` names of other projects are left alone. |
-| 19 | `silent-stop` run 1 was to run before the rule `BackupTooOld` exists, but the rule was merged with Phase 5 (it shares `rules.yaml` with the other alerts, and `rules`, the promtool tests and the `flux` smoke check require it). | **Open, the owner decides before the first `silent-stop` run:** (a) park the rule with two small pull requests (remove it, with its tests and the checks that expect it, and add it back after run 1), or (b) run both runs with the rule and state in the README and in the run's `notes` that the "without the rule" measurement was not made. Recommended: (b), which costs less and changes no check twice. |
+| 19 | `silent-stop` run 1 was to run before the rule `BackupTooOld` exists, but the rule was merged with Phase 5 (it shares `rules.yaml` with the other alerts, and `rules`, the promtool tests and the `flux` smoke check require it). | **Decided 2026-12-17 by the owner: option (b).** Both runs have the rule; the README, the drill's README, `expected.json` and the acceptance list say that the run without the rule was not made, and what stands in for it (the alert polls before the alert fires). Rejected: (a) parking the rule with two pull requests, which would have changed the rule, its tests, the `flux` smoke check and the runbook list twice. |
 
 ---
 

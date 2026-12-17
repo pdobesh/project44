@@ -140,8 +140,8 @@ def test_dr_table_shows_measured_runs_and_keeps_the_rest_unmeasured(tmp_path):
     text = dr_text(root)
     assert "| 1 | warm node, inject right after prepare | no | 12 | 301 | 5 / 5 | pass |" in text
     assert f"| 2 | warm node, inject 4 minutes after the backup | {rt.NOT_YET} |" in text
-    assert "| 1 | before the rule `BackupTooOld` exists (30 min window) | no | none within 1800 s |" in text
-    assert "| 2 | with the rule | yes | 1000 | 400 | pass |" in text
+    assert "| 1 | with the rule (a run without it was not made) | no | none within 1800 s |" in text
+    assert "| 2 | with the rule, repeated | yes | 1000 | 400 | pass |" in text
     assert rt.main(["--check"], root=root) == 0
 
 
