@@ -34,8 +34,11 @@ TEXTFILE_DIR=${TEXTFILE_DIR:-/var/lib/node_exporter/textfile}
 # the account, the bucket or the node (S3's AccessDenied quotes the role session, which
 # is the instance ID; kubectl errors quote node addresses).
 mask() {
-  sed -E -e 's/[0-9]{12}/<account>/g' -e 's/[A-Za-z0-9.-]*-backup-<account>/<bucket>/g' \
-    -e 's/\bi-[0-9a-f]{8,17}\b/<instance>/g' -e 's/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/<ip>/g'
+  # Instance IDs first: a digit-heavy one would otherwise leave a fragment around the
+  # 12-digit account rule.
+  sed -E -e 's/\bi-[0-9a-f]{8,17}\b/<instance>/g' \
+    -e 's/[0-9]{12}/<account>/g' -e 's/[A-Za-z0-9.-]*-backup-<account>/<bucket>/g' \
+    -e 's/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/<ip>/g'
 }
 
 # tail_masked <file> [lines]: the last lines of a captured stderr, masked, one string.

@@ -575,7 +575,7 @@ jobs:
           # This project's rules are loaded and evaluate without errors.
           rules=$(prom rules | jq -r '.data.groups[] | select(.name == "project44.alerts") | .rules[]
             | "\(.name) \(.health)"' | sort | tr '\n' ' ')
-          [[ "$rules" == "AppHighErrorRate ok AppPodRestarting ok DrillFilesystemAlmostFull ok TargetDown ok " ]] \
+          [[ "$rules" == "AppHighErrorRate ok AppPodRestarting ok BackupTooOld ok DrillFilesystemAlmostFull ok TargetDown ok " ]] \
             && ok "rules loaded and healthy: $rules" || fail "rules: ${rules:-none}"
 
           # loadgen's requests reach the app and succeed.
@@ -587,7 +587,8 @@ jobs:
           done
           [[ "${sent%.*}" -gt 0 ]] && ok "loadgen: $sent successful requests scraped" || fail "no successful loadgen requests in Prometheus"
 
-          # A healthy cluster fires none of this project's alerts.
+          # A healthy cluster fires none of this project's alerts. BackupTooOld is left out on
+          # purpose: kind has no backups, so it would fire 20 minutes after the cluster starts.
           firing=$(prom alerts | jq -r '.data.alerts[] | select(.state == "firing")
             | select(.labels.alertname | test("^(AppHighErrorRate|AppPodRestarting|DrillFilesystemAlmostFull|TargetDown)$"))
             | .labels.alertname' | sort -u | tr '\n' ' ')
@@ -621,7 +622,10 @@ jobs:
           echo "$shim" >> "$GITHUB_PATH"
 
           pod=$(kubectl -n app get pods -l app.kubernetes.io/name=app -o jsonpath='{.items[0].metadata.name}')
-          for args in "cluster none" "pod $pod" "node none" "alerts none" "changes none"; do
+          # The backup profile calls the AWS CLI; on a runner there is no account, and the CLI
+          # must not spend seconds probing the metadata address of the runner's cloud.
+          export AWS_EC2_METADATA_DISABLED=true
+          for args in "cluster none" "pod $pod" "node none" "alerts none" "changes none" "backup none"; do
             # shellcheck disable=SC2086
             out=$(bash node/evidence.sh $args) && rc=0 || rc=$?
             p=${args%% *}
