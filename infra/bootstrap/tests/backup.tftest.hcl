@@ -29,7 +29,9 @@ mock_provider "aws" {
   }
 }
 
+# region is pinned, see operator.tftest.hcl.
 variables {
+  region                  = "eu-north-1"
   github_owner            = "example-owner"
   github_repo             = "project44"
   github_owner_id         = 1001
