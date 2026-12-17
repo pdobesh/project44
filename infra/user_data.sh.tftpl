@@ -152,6 +152,40 @@ if ! k3s kubectl -n monitoring get secret grafana-admin >/dev/null 2>&1; then
     || echo "grafana-admin secret NOT created (namespace monitoring missing?)"
 fi
 
+# ---------------------------------------------------------------- postgres password
+# One random password per node, generated here and stored only in the cluster, as the
+# Secret postgres-auth in the namespaces db (PostgreSQL's first start reads it) and app
+# (the service connects with it). Never in git, Terraform, user_data, an argument, this
+# log or the process list: openssl writes it to a root-only file under /run, kubectl
+# reads the file, a trap removes the file on every way out. No `set -x` here, ever.
+# The namespaces come from Flux (Kustomization "policy"); the StatefulSet waits for
+# the Secret.
+# user_data runs once on a fresh node, so neither Secret exists yet. If a create fails
+# this script stops with an error (set -e) and the owner starts a new session (a new
+# node, a new password): a partial state is never repaired by reading the other Secret.
+for _ in $(seq 1 120); do
+  k3s kubectl get namespace db >/dev/null 2>&1 \
+    && k3s kubectl get namespace app >/dev/null 2>&1 && break
+  sleep 5
+done
+# Fails (and so stops the script) if either namespace is still missing.
+k3s kubectl get namespace db app >/dev/null
+(
+  set -euo pipefail
+  umask 077
+  pw=
+  trap '[ -z "$pw" ] || rm -f -- "$pw"' EXIT
+  trap 'exit 1' HUP INT TERM
+  pw=$(mktemp -p /run postgres-auth.XXXXXXXX)
+  openssl rand -base64 32 | tr -d '\n' > "$pw"
+  [ "$(wc -c < "$pw")" -ge 40 ]
+  for ns in db app; do
+    k3s kubectl -n "$ns" create secret generic postgres-auth \
+      --from-file=POSTGRES_PASSWORD="$pw" >/dev/null
+  done
+)
+echo "postgres-auth created in db and app"
+
 # Wait (for the log only) until Flux has applied the app and monitoring; the node is
 # usable anyway.
 k3s kubectl -n flux-system wait kustomization/app --for=condition=Ready --timeout=600s \

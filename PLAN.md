@@ -100,7 +100,7 @@ project43/PLAN.md Phase 6 describes, before the Brief 4 drill code.
 | D7 | Node S3 permissions | Inline policy `backup-objects` on `project44-node` (bootstrap): `s3:PutObject`, `s3:GetObject` on `arn:aws:s3:::project44-backup-<acct>/postgres/*`; `s3:ListBucket` on the bucket with `StringLike s3:prefix = postgres/*`; explicit `Deny s3:DeleteObject*` on the bucket. Nothing on the state bucket. | The brief: put, get and list on the backup prefix only. With D5 (2) a compromised node can neither delete nor overwrite an existing backup; it can only add new objects, which `restore.sh` checks (D17). |
 | D8 | Object layout | `postgres/app/app-<UTC yyyymmddTHHMMSSZ>.sql.gz` and `….sql.gz.sha256`; safety dumps before a restore under `postgres/pre-restore/`. Never a mutable `latest` key; overwrites are refused by the bucket policy (D5). | Keys sort by time, so "newest before T" is a list and a sort; no noncurrent versions in normal operation. |
 | D9 | Dump format | `pg_dump --format=plain --no-owner --no-privileges` through `gzip -9`; restore with `psql -v ON_ERROR_STOP=1 --single-transaction` into a new database `app_restore`, then `app` is dropped and `app_restore` renamed to `app`. | Readable with `zcat`; the owner reads the restore line by line. A failed load changes nothing (the old `app` stays), and the app, which creates its table on first use, cannot put an empty table into the database being loaded. |
-| D10 | PostgreSQL | Official `postgres` image, major 18, pinned **by digest** in `deploy/db/`. Namespace `db` (`enforce: restricted`, label `policy/digest-only`), in `deploy/namespaces/`. Flux Kustomization `db` (depends on `policy`) runs as `db-reconciler`: StatefulSets, Services and NetworkPolicies in `db`, read pods. One replica `postgres-0`, PVC 2 Gi `local-path`, database `app`, role `app`. NetworkPolicy: ingress to 5432 only from namespace `app`. | The brief. The image's `PGDATA` layout changed in 18; check it when pinning. |
+| D10 | PostgreSQL | Official `postgres` image, major 18, pinned **by digest** in `deploy/db/`. Namespace `db` (`enforce: restricted`, label `policy/digest-only`), in `deploy/namespaces/`. Flux Kustomization `db` (depends on `policy`) runs as `db-reconciler`: StatefulSets, Services and NetworkPolicies in `db`, read pods. One replica `postgres-0`, PVC 2 Gi `local-path`, database `app`, role `app`. NetworkPolicy: ingress to 5432 only from namespace `app`. | The brief. The image's `PGDATA` layout changed in 18; check it when pinning. **Accepted risk (owner, 2026-12-17):** the service connects as the image's bootstrap superuser `app`; a second, non-superuser role is what production would do, but here every restore would have to repeat its grants. No egress NetworkPolicy either. Both go into ADR 0004. |
 | D11 | Password | Generated on the node by `user_data` once Flux has created the namespaces `db` and `app` (same pattern as `grafana-admin`): `umask 077`, `openssl rand` into a root-only file under `/run`, `kubectl create secret generic postgres-auth --from-file=POSTGRES_PASSWORD=…` in both namespaces, file removed by a `trap` on every exit path. Never an argument, never printed, no `set -x`. Every session generates a new one; a dump holds no passwords. Backup and restore never read it: `pg_dump` and `psql` run inside the pod over the local socket. In CI (kind), `gitops.yml` creates its own random Secret. | The brief: never in git or the state. Terraform never sees the value. |
 | D12 | Node scripts | `node/rl-backup.sh`, `node/restore.sh`, their shared `node/backup-lib.sh`, `node/systemd/rl-backup.{service,timer}`, installed by `user_data` from the session's commit like Brief 3's `/opt/rl` (no SHA pin, no tfvars). The node finds the bucket from its own identity: `aws sts get-caller-identity` (needs no permission) gives the account, the bucket is `project44-backup-<account>`. Not from IMDS: Brief 3's CI check forbids the metadata address in node scripts. AWS CLI v2 from the AL2023 repository if it supports `s3api put-object --if-none-match`; otherwise a pinned AWS CLI v2 with its signature checked. Every script runs with `set -euo pipefail`. Errors of `aws` and `psql` are captured and printed only through a filter that masks 12-digit numbers, the bucket name, instance IDs and IPv4 addresses; `psql` runs with `-q` and `VERBOSITY terse`, and its `CONTEXT` lines (which can quote a data row) are dropped. The timer is enabled at the end of `user_data`. | One source of truth (the commit), nothing to keep in sync, nothing secret or account-specific in git, in the journal or in the run log `/var/lib/rl-backup/runs.jsonl` (last 200 lines), which the evidence profile reads instead of the journal (Brief 3's CI check forbids `journalctl` in node scripts). |
 | D13 | Metric | `rl_backup_last_success_timestamp_seconds` (Unix time as the **value**), `rl_backup_last_size_bytes`, `rl_backup_last_duration_seconds`, no labels, written atomically (`.tmp` then `mv`) to `/var/lib/node_exporter/textfile/rl_backup.prom`, only on success. | The textfile collector ignores sample timestamps, so the age comes from the value. A failed run leaves the old value, which is what the alert measures. |
@@ -268,9 +268,9 @@ delete allow. Outputs shown to the owner are masked (`<acct>`).
   `PGDATABASE=app`, `PGPASSWORD` from `secretKeyRef` `postgres-auth` / `POSTGRES_PASSWORD`.
 
 **Checkpoint:** `pytest` green; `app.yml` publishes and attests the new digest; the digest
-bump PR passes `verify-digest`. Phase 3 is deployed with `PGPASSWORD` from `postgres-auth`
-marked `optional: true` (the Secret arrives with Phase 4); Phase 4 removes `optional` so a
-missing Secret stops the pod instead of starting it without a password.
+bump PR passes `verify-digest`. Phase 3 reads `PGPASSWORD` from `postgres-auth`; Phase 4 made it required
+(no `optional`), so a missing Secret holds the pod in CreateContainerConfigError instead of
+starting it without a password.
 
 ### Phase 4 — PostgreSQL and the password
 
@@ -299,6 +299,15 @@ missing Secret stops the pod instead of starting it without a password.
   printed), postgres Ready, `POST`/`GET /items` round trip, NetworkPolicy denies a pod in
   another namespace. `verify-digest.yml`: `deploy/db` may use only
   `docker.io/library/postgres@sha256:…`.
+- As built (details the bullets above leave open): image `18.7-trixie` (Debian: the user is
+  uid 999), the volume is mounted on `/var/lib/postgresql` with `PGDATA` set to the 18
+  default `/var/lib/postgresql/18/docker`; a `startupProbe` (same `pg_isready`) keeps the
+  liveness probe away from `initdb`; the image's default `pg_hba` (initdb) trusts the local
+  socket and the entrypoint appends `scram-sha-256` for TCP. kind names its StorageClass
+  `standard`, so `gitops.yml` adds `local-path` (same provisioner). The NetworkPolicy check
+  runs `pg_isready` from two namespaces; if kind's CNI does not enforce NetworkPolicy
+  (checked by emptying the rules for a moment), the step prints a warning and records "not
+  verified" instead of a pass.
 
 **Checkpoint (next session):** `rl-evidence cluster` shows `postgres-0` Running and the app
 Ready; `pg_dump` through `k3s kubectl exec` needs no password (the official image trusts its

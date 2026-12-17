@@ -1,0 +1,26 @@
+# Ingress to PostgreSQL only from pods in namespace "app", only on 5432. Everything else
+# (other namespaces, monitoring, kube-system) is denied once this policy selects the pod.
+# `kubectl exec` (pg_dump, psql on the local socket) and the exec probes do not go through
+# the pod network, so they are not affected.
+#
+# Known limit: only ingress is restricted. There is no egress policy for "db" or "app", so a
+# compromised pod could still connect outwards. Accepted for this brief (see PLAN.md D10).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-ingress
+  namespace: db
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: app
+      ports:
+        - protocol: TCP
+          port: 5432

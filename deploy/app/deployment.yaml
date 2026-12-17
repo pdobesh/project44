@@ -54,9 +54,10 @@ spec:
                 secretKeyRef:
                   name: postgres-auth
                   key: POSTGRES_PASSWORD
-                  # Phase 3 only: the Secret and the database arrive with Phase 4. Until
-                  # then /items answers 500 and /health still works. Phase 4 removes this.
-                  optional: true
+                  # Not optional: until the node has created the Secret (user_data does it
+                  # right after Flux creates the namespaces) the pod waits in
+                  # CreateContainerConfigError instead of starting without a password,
+                  # because the environment is read only when the container starts.
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

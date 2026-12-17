@@ -2,10 +2,14 @@
 #
 #   flux-system  ./deploy/flux-system  Flux itself and this file (upgrades via git)
 #   policy       ./deploy/policy       admission policies (digest-only, ClusterIP-only),
-#                                      the namespaces, the identities app-reconciler and
-#                                      monitoring-reconciler
+#                                      the namespaces, the identities app-reconciler,
+#                                      db-reconciler and monitoring-reconciler
 #   app          ./deploy/app          the service, applied as app-reconciler (only
 #                                      Deployments and Services in namespace app)
+#   db           ./deploy/db           PostgreSQL (StatefulSet, Service, NetworkPolicy),
+#                                      applied as db-reconciler (only those kinds in
+#                                      namespace db). The password Secret postgres-auth
+#                                      is not in git: the node creates it.
 #   monitoring   ./deploy/monitoring   kube-prometheus-stack (HelmRelease, installed by
 #                                      helm-controller), applied as monitoring-reconciler
 #                                      (only the HelmRelease and its OCIRepository)
@@ -34,6 +38,7 @@ spec:
     !/deploy/policy/
     !/deploy/namespaces/
     !/deploy/app/
+    !/deploy/db/
     !/deploy/monitoring/
     !/deploy/alerts/
 ---
@@ -86,6 +91,28 @@ spec:
   prune: true
   wait: true
   timeout: 3m
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: db
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: policy
+  serviceAccountName: db-reconciler
+  targetNamespace: db
+  interval: 10m
+  retryInterval: 1m
+  path: ./deploy/db
+  sourceRef:
+    kind: GitRepository
+    name: project44
+  prune: true
+  wait: true
+  # The pod waits for the Secret postgres-auth, which the node creates after "policy";
+  # the first start also pulls the image and runs initdb.
+  timeout: 5m
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
