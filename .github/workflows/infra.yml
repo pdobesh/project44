@@ -64,6 +64,11 @@ jobs:
             terraform -chdir="$dir" init -backend=false -lockfile=readonly >/dev/null
             terraform -chdir="$dir" validate -no-color
           done
+      # The bootstrap's tests use mock_provider "aws" and command = plan: no AWS access, nothing
+      # is created. The backup bucket's protection (D5, D6) and the operator role's deny rules
+      # are asserted here, so a change that weakens them fails the pull request.
+      - name: test (bootstrap, mock provider)
+        run: terraform -chdir=bootstrap test -no-color
 
   plan:
     needs: validate

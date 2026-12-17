@@ -56,13 +56,11 @@ jobs:
 
       # Every drill: its steps, a README, and an expected.json whose alerts exist. restore-db
       # (kind "restore") measures a recovery: no alert, but targets; it also has prepare and
-      # restore. A rule that is added later than its drill (BackupTooOld, deploy/alerts/backup.yaml)
-      # is only a warning while its rule_file does not exist.
+      # restore. A rule that is added later than its drill is only a warning while the drill's
+      # rule_file does not exist; all alerts, BackupTooOld included, are in deploy/alerts/rules.yaml.
       - name: Drills, static checks
         run: |
-          rule_files=(deploy/alerts/rules.yaml)
-          [[ -f deploy/alerts/backup.yaml ]] && rule_files+=(deploy/alerts/backup.yaml)
-          mapfile -t known < <(yq '.spec.groups[].rules[].alert' "${rule_files[@]}" | grep -vxE -- '---|null')
+          mapfile -t known < <(yq '.spec.groups[].rules[].alert' deploy/alerts/rules.yaml | grep -vxE -- '---|null')
           FAILED=0
           for d in disk-full oom-kill bad-release restore-db silent-stop; do
             files=(inject.sh verify.sh cleanup.sh README.md expected.json)

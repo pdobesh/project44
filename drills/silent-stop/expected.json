@@ -2,7 +2,7 @@
   "drill": "silent-stop",
   "inject": "scripted",
   "alerts": ["BackupTooOld"],
-  "rule_file": "deploy/alerts/backup.yaml",
+  "rule_file": "deploy/alerts/rules.yaml",
   "detect_from": "last_success",
   "detection_seconds": {"expected": 990, "max": 1020},
   "resolve_seconds": {"expected": 45, "max": 90},

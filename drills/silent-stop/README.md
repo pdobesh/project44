@@ -48,7 +48,7 @@ in the `backup` profile (its age), or the metric's age in the node evidence.
 
 ```bash
 python3 tools/drill.py silent-stop --run 1 --window 30m   # before the rule exists
-python3 tools/drill.py silent-stop --run 2                # with the rule (backup.yaml merged)
+python3 tools/drill.py silent-stop --run 2                # with the rule (rules.yaml)
 ```
 
 `drill.py` checks that `BackupTooOld` is not already active, injects, polls `rl-evidence
