@@ -18,7 +18,7 @@ digest and carries an SBOM and build provenance. A rollback is `git revert`.
 
 | Path | What |
 |---|---|
-| `app/` | Service (`/health`, `/metrics`, `/work`, drill hooks), pytest, Dockerfile |
+| `app/` | Service (`/health`, `/metrics`, `/work`, `/items` on PostgreSQL, drill hooks), pytest, Dockerfile |
 | `infra/bootstrap/` | One-time, by the owner: S3 state bucket, GitHub OIDC, IAM roles for CI, node role, network (VPC, subnet, security group), budget alert |
 | `infra/` | EC2 node with k3s and Flux in `user_data`, applied by `infra.yml` |
 | `deploy/` | kustomize for the app and `loadgen` (`app/`), admission policies (`policy/`), Flux (`flux-system/`), monitoring (`monitoring/`), alert rules and scrape monitors (`alerts/`) |
