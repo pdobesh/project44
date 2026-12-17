@@ -263,7 +263,7 @@ root. Nothing takes free-form input:
 
 | Document | Parameters | Runs |
 |---|---|---|
-| `project44-rl-drill` | `Drill` ∈ disk-full, oom-kill, bad-release; `Step` ∈ inject, verify, cleanup | `/opt/rl/node/drill.sh` → `drills/<drill>/<step>.sh` |
+| `project44-rl-drill` | `Drill` ∈ disk-full, oom-kill, bad-release, restore-db, silent-stop; `Step` ∈ prepare, inject, restore, verify, cleanup (`prepare` and `restore` for restore-db only); `Before` = `none` or a UTC time, read by restore-db `restore` only | `/opt/rl/node/drill.sh` → `drills/<drill>/<step>.sh` |
 | `project44-rl-evidence` | `Profile` ∈ cluster, pod, node, alerts, changes, backup; `Pod` a DNS-1123 name, not starting with `-` (default `none`) | `/opt/rl/node/evidence.sh` |
 
 - The scripts come from the commit the session started at: user_data installs `node/`

@@ -179,9 +179,9 @@ Claude does not do these unless the owner asks.
 │   ├── db/                      # NEW: statefulset, service, networkpolicy, kustomization
 │   ├── flux-system/gotk-sync.yaml   # + Kustomization db, ignore list
 │   ├── app/deployment.yaml      # + PG* env, PGPASSWORD from Secret postgres-auth
-│   └── alerts/backup.yaml       # BackupTooOld (Phase 7, after silent-stop run 1)
+│   └── alerts/rules.yaml        # + BackupTooOld (written with Phase 5, in the same rule file)
 ├── app/service/db.py  app/service/main.py (+ /items)  app/requirements.txt (+ psycopg)
-├── tests/alerts/backup.test.yaml
+├── tests/alerts/alerts.test.yaml  # + five BackupTooOld cases
 ├── tools/drill.py               # + flows restore-db and silent-stop
 ├── results/                     # records + evidence/<run>/
 ├── runbooks/restore-db.md  runbooks/backup-too-old.md
@@ -500,8 +500,8 @@ One file per run: `results/<UTC yyyymmddTHHMMSSZ>-<drill>-run<N>.json`, written 
 
 - [ ] Three `restore-db` runs with RTO and RPO in `results/`; one has `fresh_node: true`.
 - [ ] `silent-stop` has one `detected: false` and one `detected: true` record.
-- [ ] `deploy/alerts/backup.yaml`, `runbooks/restore-db.md` and `runbooks/backup-too-old.md`
-      are in `main`.
+- [ ] `BackupTooOld` in `deploy/alerts/rules.yaml`, `runbooks/restore-db.md` and
+      `runbooks/backup-too-old.md` are in `main`.
 - [ ] `aws s3api list-objects-v2` on the bucket (as `claude-ro`) shows no current object with
       `LastModified` older than 7 days, allowing the documented S3 delay; `backup-audit.yml`
       checks the same.

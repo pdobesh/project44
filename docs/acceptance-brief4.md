@@ -26,9 +26,10 @@ the read-only `default` profile.
     shows run 1 with `rule_present: false`, `detected: false` and run 2 with
     `rule_present: true`, `detected: true`.
 
-- [ ] **`deploy/alerts/backup.yaml`, `runbooks/restore-db.md` and `runbooks/backup-too-old.md`
-  are in `main`.**
-  - Check: `git fetch origin && for f in deploy/alerts/backup.yaml runbooks/restore-db.md runbooks/backup-too-old.md; do git cat-file -e "origin/main:$f" && echo "ok $f"; done`.
+- [ ] **`BackupTooOld` in `deploy/alerts/rules.yaml`, `runbooks/restore-db.md` and
+  `runbooks/backup-too-old.md` are in `main`.**
+  - Check: `git fetch origin && for f in deploy/alerts/rules.yaml runbooks/restore-db.md runbooks/backup-too-old.md; do git cat-file -e "origin/main:$f" && echo "ok $f"; done`
+    and `git show origin/main:deploy/alerts/rules.yaml | grep -c 'alert: BackupTooOld'` prints 1.
   - Check: the `monitoring` workflow is green on `main` (it requires every `runbook_url` in
     `deploy/alerts/` to point to an existing runbook and runs the promtool tests).
 
@@ -80,8 +81,8 @@ the read-only `default` profile.
 
 - [ ] **`BackupTooOld` stays inactive on a healthy node for a whole session, including the
   first 20 minutes after boot.**
-  - File: `tests/alerts/backup.test.yaml` (promtool: does not fire on a fresh node before
-    the first backup), run by the `monitoring` workflow.
+  - File: `tests/alerts/alerts.test.yaml`, the `BackupTooOld` cases (promtool: does not fire
+    on a fresh node before the first backup), run by the `monitoring` workflow.
   - Check (owner, live): `python3 tools/drill.py evidence alerts` at the start of a session,
     after 25 minutes and before `session.py stop` shows no `BackupTooOld`.
 
