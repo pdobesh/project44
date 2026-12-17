@@ -5,9 +5,13 @@ Endpoints:
   GET /metrics           Prometheus text format
   GET /work?ms=N         simulated work with latency (random 20-200 ms by default)
   GET /debug/alloc?mb=N  drill: allocate and keep N MiB (only with DRILL_HOOKS=on)
+  POST /items            {"name": "..."} (1-200 characters) -> 201 and the row
+  GET /items?limit=N     the first N rows by id (1-1000, default 100)
+  GET /items/checksum    {"rows", "max_id", "checksum"}: what a restore must reproduce
 
-Standard library HTTP server plus prometheus_client: few dependencies, small image,
-nothing that writes to the root filesystem.
+Standard library HTTP server plus prometheus_client and psycopg (for /items): few
+dependencies, small image, nothing that writes to the root filesystem. /health stays
+process-only: a database outage must not take the pod out of rotation.
 """
 
 from __future__ import annotations
@@ -34,9 +38,16 @@ from prometheus_client import (
     generate_latest,
 )
 
+from service.db import Database, DatabaseError
+
 log = logging.getLogger("service")
 
-KNOWN_PATHS = ("/health", "/metrics", "/work", "/debug/alloc")
+KNOWN_PATHS = ("/health", "/metrics", "/work", "/debug/alloc", "/items", "/items/checksum")
+MAX_NAME_CHARS = 200
+MAX_BODY_BYTES = 4_096
+DEFAULT_LIST_LIMIT = 100
+MAX_LIST_LIMIT = 1_000
+MAX_DB_BUSY = 16  # concurrent /items requests, so one pod never holds many connections
 MAX_WORK_MS = 5_000
 MAX_ALLOC_MB = 4_096  # per request and in total
 MAX_BUSY = 64  # concurrent /work and /debug/alloc requests; probes are never limited
@@ -72,6 +83,10 @@ class State:
     busy: threading.BoundedSemaphore = field(
         default_factory=lambda: threading.BoundedSemaphore(MAX_BUSY)
     )
+    db: Database = field(default_factory=Database)
+    db_busy: threading.BoundedSemaphore = field(
+        default_factory=lambda: threading.BoundedSemaphore(MAX_DB_BUSY)
+    )
 
     def __post_init__(self) -> None:
         r = self.registry
@@ -88,8 +103,20 @@ class State:
         self.ballast_bytes = Gauge(
             "drill_alloc_bytes", "Memory held by /debug/alloc.", registry=r
         )
+        self.db_errors = Counter(
+            "db_errors_total", "Requests that failed on the database.", registry=r
+        )
         info = Gauge("app_info", "Build information.", ["version"], registry=r)
         info.labels(version=self.config.version).set(1)
+
+
+def _is_utf8(text: str) -> bool:
+    """json.loads accepts a lone surrogate ("\\ud800"); the database driver cannot send it."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -135,6 +162,8 @@ class Handler(BaseHTTPRequestHandler):
                 "/metrics": self._metrics,
                 "/work": self._work,
                 "/debug/alloc": self._alloc,
+                "/items": self._items_list,
+                "/items/checksum": self._items_checksum,
             }.get(path)
             if route is None:
                 self._json(404, {"error": "not found"})
@@ -146,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
                     route(query)
                 finally:
                     self.state.busy.release()
+            elif path in ("/items", "/items/checksum"):
+                self._with_database(route, query)
             else:
                 route(query)
         except Exception:  # never let a handler kill the thread silently
@@ -153,11 +184,97 @@ class Handler(BaseHTTPRequestHandler):
             if not self.wfile.closed:
                 self._json(500, {"error": "internal"})
         finally:
-            label = path if path in KNOWN_PATHS else "other"
-            self.state.requests.labels(self.command, label, str(self._code)).inc()
-            self.state.latency.labels(label).observe(time.perf_counter() - started)
+            self._observe(path, started)
+
+    def do_POST(self) -> None:
+        started = time.perf_counter()
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        self._code = 500
+        try:
+            if path == "/items":
+                # Read and validate the body first: a slow client must not hold one of
+                # the few database slots while it trickles bytes.
+                name = self._read_name()
+                if name is not None:
+                    self._with_database(lambda _q: self._items_add(name), {})
+            else:
+                # The body is never read here, so the connection cannot be reused.
+                self.close_connection = True
+                self._json(405 if path in KNOWN_PATHS else 404,
+                           {"error": "method not allowed" if path in KNOWN_PATHS else "not found"})
+        except Exception:
+            log.exception("request failed: %s", self.path)
+            self.close_connection = True
+            if not self.wfile.closed:
+                self._json(500, {"error": "internal"})
+        finally:
+            self._observe(path, started)
+
+    def _observe(self, path: str, started: float) -> None:
+        label = path if path in KNOWN_PATHS else "other"
+        self.state.requests.labels(self.command, label, str(self._code)).inc()
+        self.state.latency.labels(label).observe(time.perf_counter() - started)
+
+    def _with_database(self, route, query: dict) -> None:
+        """Run a /items route: limited concurrency, a database failure is a plain 500."""
+        if not self.state.db_busy.acquire(blocking=False):
+            self.close_connection = True  # a POST body may be unread
+            self._json(503, {"error": "busy"})
+            return
+        try:
+            route(query)
+        except DatabaseError:
+            self.state.db_errors.inc()
+            self._json(500, {"error": "database unavailable"})
+        finally:
+            self.state.db_busy.release()
 
     # -- routes ------------------------------------------------------------
+
+    def _items_list(self, _query: dict) -> None:
+        # parse_qs drops "limit=" as if it were absent; here it must be an error.
+        query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+        try:
+            limit = int(query["limit"][0]) if "limit" in query else DEFAULT_LIST_LIMIT
+        except ValueError:
+            self._json(400, {"error": "limit must be an integer"})
+            return
+        if not 1 <= limit <= MAX_LIST_LIMIT:
+            self._json(400, {"error": f"limit must be between 1 and {MAX_LIST_LIMIT}"})
+            return
+        items = self.state.db.list_items(limit)
+        self._json(200, {"items": [i.as_json() for i in items]})
+
+    def _items_checksum(self, _query: dict) -> None:
+        self._json(200, self.state.db.checksum())
+
+    def _read_name(self) -> str | None:
+        """The validated "name" of a POST /items body; None after the error was sent."""
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self.close_connection = True
+            self._json(411, {"error": "Content-Length is required"})
+            return None
+        if not 0 < length <= MAX_BODY_BYTES:
+            self.close_connection = True
+            self._json(413 if length > MAX_BODY_BYTES else 400,
+                       {"error": f"body must be 1 to {MAX_BODY_BYTES} bytes"})
+            return None
+        raw = self.rfile.read(length)
+        try:
+            body = json.loads(raw)
+            name = body["name"] if isinstance(body, dict) else None
+        except (ValueError, KeyError):
+            name = None
+        if (not isinstance(name, str) or not 1 <= len(name) <= MAX_NAME_CHARS
+                or "\x00" in name or not _is_utf8(name)):
+            self._json(400, {"error": f'"name" must be a string of 1 to {MAX_NAME_CHARS} characters'})
+            return None
+        return name
+
+    def _items_add(self, name: str) -> None:
+        self._json(201, self.state.db.add_item(name).as_json())
 
     def _health(self, _query: dict) -> None:
         cfg = self.state.config
@@ -220,8 +337,8 @@ class Server(ThreadingHTTPServer):
         self.state = state
 
 
-def build_server(config: Config, host: str = "0.0.0.0") -> Server:
-    return Server((host, config.port), State(config))
+def build_server(config: Config, host: str = "0.0.0.0", db: Database | None = None) -> Server:
+    return Server((host, config.port), State(config, db=db) if db is not None else State(config))
 
 
 def main() -> int:

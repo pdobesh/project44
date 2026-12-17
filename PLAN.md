@@ -5,8 +5,11 @@ script whose result is measured (RTO and RPO), and an alert that catches a backu
 stops silently.
 
 Status (2026-12-16): planning, rewritten against the real project43 (Brief 3) design.
-Phase 1 in progress: project43 `origin/main` at `64af9ec` (Brief 3 Phases 1–6 merged) copied
-and renamed on 2026-12-16; repository not created yet (owner).
+Phase 1 done on the code side: project43 `origin/main` at `64af9ec` (Brief 3 Phases 1–6
+merged) copied and renamed; repository created and first image built 2026-12-17; the owner's
+repository settings, bootstrap apply and first node session are open. Phase 3 (`/items`,
+`app/service/db.py`, psycopg pinned) is written; its Deployment env uses an `optional` Secret
+reference until Phase 4 removes `optional`.
 Phase 2 code is written ahead as new files (`infra/bootstrap/backup.tf`,
 `tests/backup.tftest.hcl`): `terraform test` passes 5 runs against the project43
 bootstrap with the name changed; nothing applied. Phase 5–6 node scripts are written ahead
@@ -265,7 +268,9 @@ delete allow. Outputs shown to the owner are masked (`<acct>`).
   `PGDATABASE=app`, `PGPASSWORD` from `secretKeyRef` `postgres-auth` / `POSTGRES_PASSWORD`.
 
 **Checkpoint:** `pytest` green; `app.yml` publishes and attests the new digest; the digest
-bump PR passes `verify-digest`.
+bump PR passes `verify-digest`. Phase 3 is deployed with `PGPASSWORD` from `postgres-auth`
+marked `optional: true` (the Secret arrives with Phase 4); Phase 4 removes `optional` so a
+missing Secret stops the pod instead of starting it without a password.
 
 ### Phase 4 — PostgreSQL and the password
 

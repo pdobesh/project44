@@ -42,6 +42,21 @@ spec:
             # inside the cluster (ClusterIP Service, no Ingress). drills/oom-kill.
             - name: DRILL_HOOKS
               value: "on"
+            # PostgreSQL in namespace db (libpq reads these; the app never sees the password).
+            - name: PGHOST
+              value: postgres.db.svc.cluster.local
+            - name: PGUSER
+              value: app
+            - name: PGDATABASE
+              value: app
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-auth
+                  key: POSTGRES_PASSWORD
+                  # Phase 3 only: the Secret and the database arrive with Phase 4. Until
+                  # then /items answers 500 and /health still works. Phase 4 removes this.
+                  optional: true
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

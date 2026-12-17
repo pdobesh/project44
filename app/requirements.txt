@@ -1,5 +1,17 @@
 # Runtime dependencies, installed with --require-hashes.
 # Hashes from https://pypi.org/pypi/<name>/<version>/json (wheel and sdist).
+# psycopg-binary has one wheel per Python: manylinux x86_64 for 3.12, 3.13 and 3.14 (the
+# image's Python is that of the Chainguard base; the runtime and CI are linux/amd64).
+# typing_extensions is psycopg's dependency on Python < 3.13; the image is built with
+# --no-deps, so every dependency is pinned here.
 prometheus_client==0.26.0 \
     --hash=sha256:fa93d06737aa02bacd05794768508bb97d2fbee28cb3bca04eaae92f0ca953d6 \
     --hash=sha256:04a91bcf94e2cf74a44a1a874d651a2e853ed354b6e822f3b7487751465d5c2b
+psycopg==3.3.10 \
+    --hash=sha256:a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440
+psycopg-binary==3.3.10 \
+    --hash=sha256:65e34b4ed6435022128c8a070ef8ae3476590ba7be4b6a4c418189791a90a8f8 \
+    --hash=sha256:af0800674809826be11e4889307d910e8a668debbcf0fbbb5e27d815e2ad1595 \
+    --hash=sha256:0ab32f513244d792440112e7b3b43e75de9acfb04cd2c2b6e590aaafe6530e92
+typing_extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
