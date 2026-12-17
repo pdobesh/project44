@@ -52,7 +52,10 @@ override_resource {
   }
 }
 
+# region is pinned: the infra workflow exports TF_VAR_region from a repository variable, which
+# is empty before the bootstrap, and an empty value would replace the default.
 variables {
+  region                  = "eu-north-1"
   github_owner            = "example-owner"
   github_repo             = "project44"
   github_owner_id         = 1001
