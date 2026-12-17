@@ -1,0 +1,11 @@
+{
+  "drill": "restore-db",
+  "kind": "restore",
+  "inject": "scripted",
+  "alerts": [],
+  "prepared_rows": 20,
+  "late_rows": 5,
+  "targets": {"rpo_seconds": 300, "rto_seconds_warm": 900, "rto_seconds_fresh_node": 1800},
+  "pass": "checksum_after equals the checksum prepare recorded, and rows_lost equals late_rows",
+  "hypothesis": "RPO = disaster_at - T_backup, where T_backup is the dump start in the key of the restored backup: with the timer every 5 minutes it is at most 300 s plus the dump duration, a few seconds right after prepare, close to 300 s when inject follows 4 minutes after the backup. RTO = verified_at - disaster_at, the first moment the app's /items/checksum answers 200 with the restored checksum: 900 s on a running node (lock wait up to 240 s, download and pre-restore dump, load, app answers again), 1800 s with a fresh node (adds session stop and start and two owner approvals, whose waiting time is recorded separately). The five late rows are lost, nothing else."
+}

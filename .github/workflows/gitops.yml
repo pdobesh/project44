@@ -54,15 +54,33 @@ jobs:
           if [[ -n "$bad" ]]; then echo "::error::forbidden in node scripts:"; echo "$bad"; exit 1; fi
           echo "${#scripts[@]} scripts checked"
 
-      # Every drill: its three steps, a README, and an expected.json whose alerts exist.
+      # Every drill: its steps, a README, and an expected.json whose alerts exist. restore-db
+      # (kind "restore") measures a recovery: no alert, but targets; it also has prepare and
+      # restore. A rule that is added later than its drill (BackupTooOld, deploy/alerts/backup.yaml)
+      # is only a warning while its rule_file does not exist.
       - name: Drills, static checks
         run: |
-          mapfile -t known < <(yq '.spec.groups[].rules[].alert' deploy/alerts/rules.yaml | grep -vxE -- '---|null')
+          rule_files=(deploy/alerts/rules.yaml)
+          [[ -f deploy/alerts/backup.yaml ]] && rule_files+=(deploy/alerts/backup.yaml)
+          mapfile -t known < <(yq '.spec.groups[].rules[].alert' "${rule_files[@]}" | grep -vxE -- '---|null')
           FAILED=0
-          for d in disk-full oom-kill bad-release; do
-            for f in inject.sh verify.sh cleanup.sh README.md expected.json; do
+          for d in disk-full oom-kill bad-release restore-db silent-stop; do
+            files=(inject.sh verify.sh cleanup.sh README.md expected.json)
+            [[ "$d" == restore-db ]] && files+=(prepare.sh restore.sh)
+            for f in "${files[@]}"; do
               [[ -f "drills/$d/$f" ]] || { echo "::error::drills/$d/$f missing"; FAILED=1; }
             done
+            if [[ "$(jq -r '.kind // "alert"' "drills/$d/expected.json")" == restore ]]; then
+              jq -e --arg d "$d" '
+                .drill == $d and (.inject | IN("scripted", "manual"))
+                and .alerts == []
+                and (.targets.rpo_seconds | type == "number")
+                and (.targets.rto_seconds_warm <= .targets.rto_seconds_fresh_node)
+                and (.late_rows | type == "number")
+                and (.hypothesis | type == "string" and length > 20)' "drills/$d/expected.json" >/dev/null \
+                || { echo "::error::drills/$d/expected.json does not match the schema"; FAILED=1; }
+              continue
+            fi
             jq -e --arg d "$d" '
               .drill == $d and (.inject | IN("scripted", "manual"))
               and (.alerts | type == "array" and length > 0)
@@ -72,7 +90,14 @@ jobs:
               and (.hypothesis | type == "string" and length > 20)' "drills/$d/expected.json" >/dev/null \
               || { echo "::error::drills/$d/expected.json does not match the schema"; FAILED=1; }
             for a in $(jq -r '.alerts[]' "drills/$d/expected.json"); do
-              printf '%s\n' "${known[@]}" | grep -qxF "$a" || { echo "::error::$d expects unknown alert $a"; FAILED=1; }
+              if ! printf '%s\n' "${known[@]}" | grep -qxF "$a"; then
+                rule_file=$(jq -r '.rule_file // empty' "drills/$d/expected.json")
+                if [[ -n "$rule_file" && ! -f "$rule_file" ]]; then
+                  echo "::warning::$d expects $a; its rule file $rule_file is not in the tree yet"
+                else
+                  echo "::error::$d expects unknown alert $a"; FAILED=1
+                fi
+              fi
             done
           done
           # The bad release as a pull request: it must still apply to this tree.
