@@ -1,6 +1,6 @@
 name: verify-digest
 
-# Every image the cluster would run (deploy/app, deploy/policy, deploy/flux-system,
+# Every image the cluster would run (deploy/app, deploy/db, deploy/policy, deploy/flux-system,
 # deploy/monitoring, deploy/alerts, rendered by kustomize) must be pinned by digest. The app image must
 # carry provenance and SBOM attestations signed by this repository's app.yml workflow on
 # main; the Flux controllers must come from ghcr.io/fluxcd; the monitoring chart and
@@ -39,8 +39,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Flux applies five trees with these rules for every "image:" field:
+      # Flux applies six trees with these rules for every "image:" field:
       #   deploy/app          only this repository's image, by digest (attested below)
+      #   deploy/db           only docker.io/library/postgres, by digest (no tag), and
+      #                       only a StatefulSet, a Service and a NetworkPolicy: no Secret
       #   deploy/policy       no workloads at all
       #   deploy/alerts       no workloads at all
       #   deploy/flux-system  only the Flux controllers from ghcr.io/fluxcd, by digest
@@ -64,6 +66,17 @@ jobs:
             [[ -z "$img" || "$img" =~ ^ghcr\.io/${REPO,,}@sha256:[0-9a-f]{64}$ ]] \
               || err deploy/app "not this repository's image by digest: $img"
           done <<<"$app"
+
+          db=$(img_of deploy/db)
+          [[ -n "$db" ]] || err deploy/db "no images found"
+          while read -r img; do
+            [[ -z "$img" || "$img" =~ ^docker\.io/library/postgres@sha256:[0-9a-f]{64}$ ]] \
+              || err deploy/db "not the official postgres image by digest: $img"
+          done <<<"$db"
+          # The password Secret is created on the node, never by git.
+          db_kinds=$(kubectl kustomize deploy/db | yq -N -r '.kind' | sort -u | tr '\n' ' ')
+          [[ "$db_kinds" == "NetworkPolicy Service StatefulSet " ]] \
+            || err deploy/db "unexpected kinds: $db_kinds"
 
           policy=$(img_of deploy/policy)
           [[ -z "$policy" ]] || err deploy/policy "must not run workloads: $policy"
