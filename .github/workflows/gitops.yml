@@ -297,7 +297,8 @@ jobs:
           # Local socket: no password (the backup scripts rely on it; the image's default).
           [[ "$(pg psql -U app -d app -Atc 'select 1' 2>/dev/null)" == 1 ]] \
             && ok "psql over the local socket works without a password" || fail "psql over the local socket failed"
-          pg pg_dump --format=plain --no-owner --no-privileges -U app app 2>/dev/null | tail -n 3 | grep -q 'dump complete' \
+          # PostgreSQL 17.6 and later end a plain dump with a \unrestrict line after the completion line.
+          pg pg_dump --format=plain --no-owner --no-privileges -U app app 2>/dev/null | tail -n 10 | grep -q 'dump complete' \
             && ok "pg_dump over the local socket works without a password" || fail "pg_dump over the local socket failed"
           # TCP from the pod's own address (not loopback, which the image trusts): password required.
           ip=$(kubectl -n db get pod postgres-0 -o jsonpath='{.status.podIP}')
