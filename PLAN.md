@@ -397,8 +397,10 @@ nothing fires. Record `rule_present: false`, `detected: false`,
 `observation_window_seconds: 1800`, and what the owner *would* have noticed (only the age of
 the newest object in the `backup` profile). Kept as is.
 
-Then `deploy/alerts/backup.yaml` (D14), `tests/alerts/backup.test.yaml`,
-`runbooks/backup-too-old.md`. Merge; the rule is loaded and inactive while the timer runs.
+Then the rule `BackupTooOld` (D14) in `deploy/alerts/rules.yaml`, its cases in
+`tests/alerts/alerts.test.yaml` and `runbooks/backup-too-old.md`. Merge; the rule is loaded
+and inactive while the timer runs. (As built, these were merged with Phase 5, before run 1:
+see the open decision about run 1 in section 13.)
 
 Run 2: same drill; record `pending_at`, `firing_at` (from Prometheus `ALERTS`),
 `detection_seconds` from inject and from the last success; `cleanup`; the alert resolves.
@@ -571,6 +573,7 @@ Free plan credit is the real budget.
 | 16 | S3 expiration lags a day or two. | The audit tolerates 24 h. |
 | 17 | Free plan credit runs out. | Sessions of two hours; drills batched; the credit checked before Phase 1. |
 | 18 | Two projects' resources collide in one account. | Every name carries `project44` (roles, documents, bucket, node); `rl-*` names of other projects are left alone. |
+| 19 | `silent-stop` run 1 was to run before the rule `BackupTooOld` exists, but the rule was merged with Phase 5 (it shares `rules.yaml` with the other alerts, and `rules`, the promtool tests and the `flux` smoke check require it). | **Open, the owner decides before the first `silent-stop` run:** (a) park the rule with two small pull requests (remove it, with its tests and the checks that expect it, and add it back after run 1), or (b) run both runs with the rule and state in the README and in the run's `notes` that the "without the rule" measurement was not made. Recommended: (b), which costs less and changes no check twice. |
 
 ---
 
