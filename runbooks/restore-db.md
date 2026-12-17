@@ -51,7 +51,8 @@ time. Do not pick a later time to make it "work": see "If it is not what you exp
 
 ## Restore
 
-From the owner's WSL, through the SSM document (the only path that is allowed to run it):
+From the owner's WSL, through the SSM document (the path that also waits for the app and
+measures the restore; the operator role cannot start a shell on the node):
 
 ```bash
 P=project44-rl-operator
@@ -66,13 +67,17 @@ aws ssm get-command-invocation --profile $P --command-id "$cmd" --instance-id "$
   --query '[Status,StandardOutputContent]' --output text
 ```
 
-Run the last command again until `Status` is `Success` or `Failed` (a restore takes
-minutes; the document's timeout is 15 minutes). The document is named after the drill
-because the drill uses the same script; `Step=restore` with `Before=<time>` is a real
-restore.
+Run the last command again until `Status` is no longer `InProgress` (a restore takes
+minutes; the document's timeout is 15 minutes). `Success` means the restore ended and the
+app answered. `Failed`, `TimedOut` or `Cancelled` mean: run nothing again yet. Take the
+evidence first (`python3 tools/drill.py evidence cluster` and `evidence backup`), read the
+last records above, and find out whether the database was replaced (`swap` passed) before you
+decide. The document is named after the drill because the drill uses the same script;
+`Step=restore` with `Before=<time>` is a real restore.
 
-On the node, instead: `sudo /opt/rl/node/restore.sh --before <time> --yes`. It prints
-the same records, without the wait for the app that the SSM step adds.
+Emergency path for the owner, in a Session Manager shell on the node:
+`sudo /opt/rl/node/restore.sh --before <time> --yes`. It prints the same records, without
+the wait for the app that the SSM step adds.
 
 ## Read the output
 
@@ -102,6 +107,7 @@ the database, and the script checks it afterwards.
 | `pre-restore` | the copy of the old database could not be uploaded; nothing was replaced |
 | `create`, `load` | the dump does not load; `app` is still there |
 | `swap` | the drop or rename failed; check the database before you do anything else |
+| `checksum-query` | the database was already replaced, but the check query after it failed: look at `evidence cluster` and the app's answer before you run anything again |
 
 ## What "verified" means
 
