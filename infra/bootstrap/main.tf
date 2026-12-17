@@ -77,6 +77,8 @@ resource "aws_s3_bucket_versioning" "state" {
   }
 }
 
+# SSE-S3 as for the backup bucket; a customer-managed KMS key is out of scope (PLAN.md section 14).
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
   bucket = aws_s3_bucket.state.id
   rule {

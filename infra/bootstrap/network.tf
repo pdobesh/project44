@@ -29,6 +29,9 @@ resource "aws_internet_gateway" "main" {
   tags   = { Name = var.project }
 }
 
+# A public address and no NAT gateway (about 35 USD a month): the node has no ingress rule,
+# so nothing listens on it, and it is reached only through Session Manager.
+#trivy:ignore:AWS-0164
 resource "aws_subnet" "public" {
   vpc_id                  = aws_vpc.main.id
   cidr_block              = "10.42.1.0/24"
@@ -58,6 +61,9 @@ resource "aws_security_group" "node" {
   tags        = { Name = "${var.project}-node" }
 }
 
+# The node pulls from GitHub, GHCR, Docker Hub and the k3s release, and talks to SSM and
+# S3: their addresses change, so egress is open. There is no ingress rule.
+#trivy:ignore:AWS-0104
 resource "aws_vpc_security_group_egress_rule" "node_all" {
   security_group_id = aws_security_group.node.id
   description       = "GitHub (Flux), GHCR, k3s release, AWS SSM, OS updates"
