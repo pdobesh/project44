@@ -121,7 +121,14 @@ Nothing about this decision has been measured yet. At the time of writing:
 - The backup is a logical dump of one database (`app`) without owners and privileges. It
   is protected in S3 by SSE-S3 only; a customer-managed key is out of scope.
 - The app connects as the image's superuser `app`; a least-privilege database role is out of
-  scope.
+  scope (accepted by the owner, 2026-12-17). The service runs only constant, parameterised
+  SQL, and the pod has no service account token, no metadata access and a restricted
+  profile, but whoever broke the service would get a superuser and `COPY ... PROGRAM` in the
+  database pod. A second role would also need its grants repeated after every restore, since
+  a restore creates a new database without privileges. Production gives the service its own
+  role and keeps the superuser for maintenance.
+- NetworkPolicy limits only ingress to PostgreSQL (namespace `app`, port 5432). There is no
+  egress policy in `db` or `app`, so a compromised pod could still connect outwards.
 - Metrics go through the textfile collector, and restores go through the SSM documents
   of ADR 0003, so a new drill step is a pull request and a bootstrap apply.
 - What production would do: EKS with Pod Identity so a CronJob or the database operator gets
