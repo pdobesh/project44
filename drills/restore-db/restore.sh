@@ -6,12 +6,20 @@
 # /items/checksum through the app Service's ClusterIP every 2 s, at most 5 minutes, until
 # the app answers 200 with the checksum restore.sh printed. That moment is verified_at:
 # RTO = verified_at - disaster_at. restore.sh's own records are passed through unchanged.
-# Exit codes: 0 verified, 1 failed, 2 no usable --before, restore.sh's code if it fails.
+# On a fresh node it first waits (at most 5 minutes, so that the wait, a backup lock, the restore and the 5-minute
+# check fit in the SSM document's 900 s) until
+# the node's bootstrap is done: user_data installs rl-backup.timer as its last step, after
+# Flux has applied monitoring, which can be minutes after postgres-0 and the app are ready.
+# The wait is printed (bootstrap_wait) and counts in the RTO: a real restore on a fresh node
+# has to wait too.
+# Exit codes: 0 verified, 1 failed, 2 no usable --before, 6 bootstrap not done in time
+# (3 and 4 are drill.sh's), restore.sh's code if it fails.
 # shellcheck source=node/drill-db-lib.sh
 . "${RL_HERE:?run through node/drill.sh}/drill-db-lib.sh"
 STATE_FILE=$RL_STATE/restore-db
 POLL_SECONDS=2
 VERIFY_SECONDS=300
+BOOTSTRAP_SECONDS=300
 TIME_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 
 before=${RL_BEFORE:-none}
@@ -27,6 +35,18 @@ fi
 
 out=$(mktemp)
 trap 'rm -f -- "$out"' EXIT
+
+# A fresh node: wait until user_data has installed the backup timer (its last step).
+timer_loaded() { [[ "$(systemctl show -p LoadState --value rl-backup.timer 2>/dev/null)" == loaded ]]; }
+wait_start=$SECONDS
+until timer_loaded; do
+  if ((SECONDS - wait_start >= BOOTSTRAP_SECONDS)); then
+    emit error reason "the node's bootstrap did not finish within $BOOTSTRAP_SECONDS s (no rl-backup.timer): nothing was restored"
+    exit 6
+  fi
+  sleep 5
+done
+emit bootstrap_wait drill restore-db waited_seconds "$((SECONDS - wait_start))"
 
 restore_started_at=$(ts)
 emit restore_started drill restore-db before "$before" before_from "$source_of" restore_started_at "$restore_started_at"

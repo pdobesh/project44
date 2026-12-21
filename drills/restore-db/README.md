@@ -32,7 +32,7 @@ document `project44-rl-drill` takes the parameters `Drill`, `Step` and `Before`
 |---|---|
 | `prepare` | inserts 20 rows `drill-<UTC time>-<n>` with `psql` in the pod (creating the table the way the app does if it is not there yet); waits until a backup that started after the insert has succeeded (the metric file's value moves; at most 6 minutes); prints the backup's key and time, the rows, the highest id and the checksum, which are the content of that backup; stores them in the state file `/run/rl-drill/restore-db` |
 | `inject` | refuses without the `prepare` record; inserts 5 late rows; prints the rows, highest id and checksum before; stores and prints `disaster_at`; drops `app` from the maintenance database with `WITH (FORCE)` |
-| `restore` | runs `restore.sh --before <Before> --yes`: `Before` is the parameter, or, if it is `none`, the `disaster_at` stored by `inject` on this node; with neither (a fresh node) it exits 2. Then polls the app's `/items/checksum` through the app Service's ClusterIP every 2 s (at most 5 minutes) and prints `restored` |
+| `restore` | waits (at most 5 minutes) until the node's bootstrap is done (`rl-backup.timer` installed, the last step of `user_data`); then runs `restore.sh --before <Before> --yes`: `Before` is the parameter, or, if it is `none`, the `disaster_at` stored by `inject` on this node; with neither (a fresh node) it exits 2. Then polls the app's `/items/checksum` through the app Service's ClusterIP every 2 s (at most 5 minutes) and prints `restored` |
 | `verify` | read-only: whether `app` exists, its rows, highest id and checksum, the app's answer, what `prepare` and `inject` recorded, the timer, the metric file, then `health` |
 | `cleanup` | makes sure `rl-backup.timer` is active and removes the state file. The `pre-restore` copies stay in the bucket (the node cannot delete; the lifecycle expires them) |
 
@@ -47,6 +47,7 @@ unchanged and a second `pre-restore` object appears (it is safe to run twice).
 | `prepared` | prepare | `backup_key`, `backup_at`, `rows`, `max_id`, `checksum`, `inserted_rows`, `wait_seconds` |
 | `inject_start` | inject | `late_rows`, `prepared_backup` |
 | `injected` | inject | `late_rows`, `rows_before`, `max_id_before`, `checksum_before`, `disaster_at` |
+| `bootstrap_wait` | restore | `waited_seconds` (0 on a warm node) |
 | `restore_started` | restore | `before`, `before_from` (`argument` or `stored`), `restore_started_at` |
 | `restore_start`, `restore_checked`, `pre_restore`, `restore_done`, `timer` | restore | restore.sh's own records, passed through |
 | `restored` | restore | `restore_started_at`, `backup_key`, `backup_at`, `rows_after`, `max_id_after`, `checksum_after`, `verified_at` |
@@ -64,7 +65,17 @@ Run it again; it is not a defect of the restore.
 python3 tools/drill.py restore-db --run 1                  # warm node, inject right after prepare
 python3 tools/drill.py restore-db --run 2                  # warm node, inject 4 minutes after the backup
 python3 tools/drill.py restore-db --run 3 --fresh-node     # session stop and start between inject and restore
+python3 tools/drill.py restore-db --run 4 --fresh-node     # run 3 again, after its finding was fixed
 ```
+
+Run 3 (2026-12-21) failed, and its record stays: the tool waited for `postgres-0` and the
+app, but the new node's `user_data` was still waiting for Flux's `monitoring` and had not
+installed `rl-backup.timer` yet (its last step). `restore.sh` could not stop a timer that did
+not exist and exited 5 before it downloaded or changed anything. Fixed: `restore.sh` checks
+for the timer first and stops at stage `timer` with a clear message, and the drill's
+`restore` step waits for the bootstrap (`bootstrap_wait`), at most 5 minutes. The wait counts
+in the RTO, as it would in a real restore on a fresh node. Run 4 is the fresh-node run after
+the fix.
 
 Run 2 waits 240 s between `prepare` and `inject` (`--inject-delay` overrides), so the RPO
 is close to the 5-minute interval: the honest number. Run 3 stops and starts the session
