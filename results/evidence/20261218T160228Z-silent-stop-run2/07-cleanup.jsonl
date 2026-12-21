@@ -1,0 +1,4 @@
+{"ts":"2026-12-18T16:17:17.233Z","event":"start","drill":"silent-stop","step":"cleanup"}
+{"ts":"2026-12-18T16:17:19.281Z","event":"mitigated","drill":"silent-stop","last_success_at":"2026-12-18T16:17:17Z","waited_seconds":"2"}
+{"ts":"2026-12-18T16:17:19.289Z","event":"cleaned","drill":"silent-stop","timer":"active","waited":"yes"}
+{"ts":"2026-12-18T16:17:19.292Z","event":"end","drill":"silent-stop","step":"cleanup","rc":"0"}

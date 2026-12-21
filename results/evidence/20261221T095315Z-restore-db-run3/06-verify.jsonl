@@ -1,0 +1,6 @@
+{"ts":"2026-12-21T10:48:37.195Z","event":"start","drill":"restore-db","step":"verify"}
+{"ts":"2026-12-21T10:48:38.110Z","event":"state","drill":"restore-db","database_exists":"true","rows":"0","max_id":"0","checksum":"empty","app_http":"200","app_rows":"0","app_checksum":"empty","prepared_checksum":"none","prepared_rows":"","matches_prepared":"unknown","disaster_at":"","rows_before":""}
+{"ts":"2026-12-21T10:48:38.123Z","event":"section","name":"timer","rc":"0","text":"ActiveState=inactive\nSubState=dead"}
+{"ts":"2026-12-21T10:48:38.128Z","event":"section","name":"backup-metric","rc":"1","text":"cat: /var/lib/node_exporter/textfile/rl_backup.prom: No such file or directory"}
+{"ts":"2026-12-21T10:48:38.988Z","event":"health","ok":"false","nodes_ready":"True","app_ready":"2/2","loadgen_ready":"1/1","flux_not_ready":"alerts flux-system monitoring","leftovers":"none"}
+{"ts":"2026-12-21T10:48:38.991Z","event":"end","drill":"restore-db","step":"verify","rc":"0"}

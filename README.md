@@ -365,7 +365,7 @@ after that backup. The loss the RPO allows is therefore visible as rows, not onl
 
 | Target | Value | Why |
 |---|---|---|
-| RPO | 5 minutes | The timer interval. Worst case is the interval plus the duration of one dump; the dump duration has not been measured yet. |
+| RPO | 5 minutes | The timer interval. Worst case is the interval plus the duration of one dump (1 to 2 s in the drill runs, for a tiny database). |
 | RTO, node running | 15 minutes | Restore, then the app answers with the restored data. |
 | RTO, fresh node | 30 minutes | Includes node start, Flux, and two owner approvals, which the record states separately. |
 
@@ -405,7 +405,8 @@ given time. There is no default for `--before`: the script never restores "to no
 on a fresh node the newest dumps are those of an empty database. Without `--yes` it only
 prints the backup it would use and exits with code 2. With `--yes` it:
 
-1. stops the backup timer and waits for a backup that is running (both scripts take one
+1. stops at once if the backup timer is not installed yet (a fresh node whose bootstrap has
+   not finished); otherwise stops the timer and waits for a backup that is running (both scripts take one
    lock); on any exit it releases the lock, starts the timer again if it was running and
    removes its temporary directory;
 2. lists only `postgres/app/`, accepts only keys of the expected name, skips a key whose
@@ -427,7 +428,7 @@ The owner runs both drills from WSL with a session running; the assistant does n
 
 ```bash
 cd /mnt/c/pokusy/project44
-python3 tools/drill.py restore-db --run 1            # runs 2 and 3: --run 2, --run 3 --fresh-node
+python3 tools/drill.py restore-db --run 1            # run 2: --run 2; fresh node: --run N --fresh-node
 python3 tools/drill.py silent-stop --run 1           # run 2 the same, both with the rule
 python3 tools/results_table.py                       # refresh the tables
 ```
@@ -457,19 +458,36 @@ Generated from `results/*.json`; do not edit by hand.
 
 | Run | Setup | Fresh node | RPO | RTO | Rows lost / late rows | Verdict |
 |---|---|---|---|---|---|---|
-| 1 | warm node, inject right after prepare | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
-| 2 | warm node, inject 4 minutes after the backup | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
-| 3 | fresh node (session stopped and started) | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
-| 4 | fresh node again, before the fix was merged (same failure as run 3) | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
-| 5 | fresh node after the fix (bootstrap wait) | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| 1 | warm node, inject right after prepare | no | 4 | 7 | 5 / 5 | pass |
+| 2 | warm node, inject 4 minutes after the backup | no | 255 | 9 | 5 / 5 | pass |
+| 3 | fresh node (session stopped and started) | yes | – | – | – / 5 | fail |
+| 4 | fresh node again, before the fix was merged (same failure as run 3) | yes | – | – | – / 5 | fail |
+| 5 | fresh node after the fix (bootstrap wait) | yes | 7 | 445 | 5 / 5 | pass |
 
 **`silent-stop`** (seconds)
 
 | Run | Setup | Detected | From last success | From inject | Verdict |
 |---|---|---|---|---|---|
-| 1 | with the rule (a run without it was not made) | not measured yet | not measured yet | not measured yet | not measured yet |
-| 2 | with the rule, repeated | not measured yet | not measured yet | not measured yet | not measured yet |
+| 1 | with the rule (a run without it was not made) | yes | 973 | 890 | pass |
+| 2 | with the rule, repeated | yes | 976 | 808 | pass |
 <!-- dr-results:end -->
+
+What the runs show (2026-12-18 and 2026-12-21):
+
+- Every restore that ran brought back exactly the backup taken before the disaster: the
+  checksum matched and the rows lost were exactly the five late rows. All RTOs are well
+  inside the targets, because the database is tiny (20 to 40 rows); with real data the
+  download and the load would dominate. Run 5's 445 s is mostly the session stop and start
+  (313 s, of which 96 s were the owner's two approvals) and the app becoming ready.
+- Run 1's RPO of 4 s is the best case (the disaster right after a backup); run 2's 255 s is
+  the honest number for a disaster late in the 5-minute interval.
+- The first two fresh-node runs failed and their records stay: the restore started before
+  the new node's bootstrap had installed the backup timer, and stopped before it changed
+  anything. Run 4 was made before the fix was merged and failed the same way. Since the fix
+  `restore.sh` stops with a clear message in that case and the drill step waits for the
+  bootstrap (10 s in run 5). A real restore on a replaced node would have hit the same gap.
+- `BackupTooOld` fired 973 s and 976 s after the last successful backup, inside the
+  predicted 960 to 1020 s, and resolved within a minute of the timer running again.
 
 ### Limits
 

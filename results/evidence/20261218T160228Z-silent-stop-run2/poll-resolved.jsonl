@@ -1,0 +1,10 @@
+{"event": "poll", "n": 1}
+{"ts":"2026-12-18T16:17:28.268Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:17:28.351Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"since\":\"2026-12-18T16:15:23.224390395Z\",\"on\":\"container=node-exporter,endpoint=http-metrics,instance=10.42.1.49:9100,job=node-exporter,namespace=monitoring-node,pod=kps-prometheus-node-exporter-mz8sc,service=kps-prometheus-node-exporter\"}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:17:28.445Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:58Z\",\"2026-12-18T15:50:18Z\"],[\"2026-12-18T16:16:28Z\",\"2026-12-18T16:17:28Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:58Z\",\"2026-12-18T15:48:48Z\"],[\"2026-12-18T16:15:28Z\",\"2026-12-18T16:16:18Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:47:28Z\",\"2026-12-18T16:17:28Z\"]]}"}
+{"ts":"2026-12-18T16:17:28.448Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 2}
+{"ts":"2026-12-18T16:18:08.741Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:18:08.823Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:18:08.905Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:58Z\",\"2026-12-18T15:50:18Z\"],[\"2026-12-18T16:16:28Z\",\"2026-12-18T16:17:48Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:08Z\",\"2026-12-18T15:48:48Z\"],[\"2026-12-18T16:15:28Z\",\"2026-12-18T16:16:18Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:08Z\",\"2026-12-18T16:18:08Z\"]]}"}
+{"ts":"2026-12-18T16:18:08.908Z","event":"end","profile":"alerts"}

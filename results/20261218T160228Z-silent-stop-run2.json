@@ -1,0 +1,16 @@
+{
+  "drill": "silent-stop",
+  "run": 2,
+  "rule_present": true,
+  "inject_at": "2026-12-18T16:02:55.048Z",
+  "last_success_at": "2026-12-18T16:00:07.000Z",
+  "detected": true,
+  "pending_at": "2026-12-18T16:15:23.224Z",
+  "firing_at": "2026-12-18T16:16:23.224Z",
+  "detection_seconds_from_inject": 808,
+  "detection_seconds_from_last_success": 976,
+  "observation_window_seconds": 1800,
+  "recovered_at": "2026-12-18T16:17:19.281Z",
+  "resolved_at": "2026-12-18T16:17:45.000Z",
+  "verdict": "pass"
+}

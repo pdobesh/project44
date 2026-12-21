@@ -1,0 +1,4 @@
+{"ts":"2026-12-21T12:14:48.958Z","event":"start","drill":"restore-db","step":"prepare"}
+{"ts":"2026-12-21T12:14:48.967Z","event":"prepare_start","drill":"restore-db","rows":"20"}
+{"ts":"2026-12-21T12:17:13.847Z","event":"prepared","drill":"restore-db","backup_key":"postgres/app/app-20261221T121711Z.sql.gz","backup_at":"2026-12-21T12:17:11Z","rows":"20","max_id":"20","checksum":"d4a31163859fe34e560270b11036f4c4","inserted_rows":"20","wait_seconds":"144"}
+{"ts":"2026-12-21T12:17:13.850Z","event":"end","drill":"restore-db","step":"prepare","rc":"0"}

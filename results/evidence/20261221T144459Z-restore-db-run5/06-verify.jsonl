@@ -1,0 +1,6 @@
+{"ts":"2026-12-21T14:53:28.473Z","event":"start","drill":"restore-db","step":"verify"}
+{"ts":"2026-12-21T14:53:29.018Z","event":"state","drill":"restore-db","database_exists":"true","rows":"20","max_id":"20","checksum":"c468a3d1fbaae43f48c4f9af24980bb0","app_http":"200","app_rows":"20","app_checksum":"c468a3d1fbaae43f48c4f9af24980bb0","prepared_checksum":"none","prepared_rows":"","matches_prepared":"unknown","disaster_at":"","rows_before":""}
+{"ts":"2026-12-21T14:53:29.026Z","event":"section","name":"timer","rc":"0","text":"ActiveState=active\nSubState=waiting"}
+{"ts":"2026-12-21T14:53:29.030Z","event":"section","name":"backup-metric","rc":"1","text":"cat: /var/lib/node_exporter/textfile/rl_backup.prom: No such file or directory"}
+{"ts":"2026-12-21T14:53:29.651Z","event":"health","ok":"true","nodes_ready":"True","app_ready":"2/2","loadgen_ready":"1/1","flux_not_ready":"none","leftovers":"none"}
+{"ts":"2026-12-21T14:53:29.656Z","event":"end","drill":"restore-db","step":"verify","rc":"0"}

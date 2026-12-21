@@ -1,0 +1,4 @@
+{"ts":"2026-12-18T16:18:15.338Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:18:15.429Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:18:15.513Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:55Z\",\"2026-12-18T15:50:15Z\"],[\"2026-12-18T16:16:25Z\",\"2026-12-18T16:17:45Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:15Z\",\"2026-12-18T15:48:45Z\"],[\"2026-12-18T16:15:25Z\",\"2026-12-18T16:16:15Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:15Z\",\"2026-12-18T16:18:15Z\"]]}"}
+{"ts":"2026-12-18T16:18:15.516Z","event":"end","profile":"alerts"}

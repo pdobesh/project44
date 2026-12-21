@@ -1,0 +1,23 @@
+{
+  "drill": "restore-db",
+  "run": 5,
+  "fresh_node": true,
+  "instance_changed": true,
+  "backup_key": "postgres/app/app-20261221T144553Z.sql.gz",
+  "backup_at": "2026-12-21T14:45:53Z",
+  "rows_at_backup": 20,
+  "checksum_at_backup": "c468a3d1fbaae43f48c4f9af24980bb0",
+  "late_rows": 5,
+  "rows_before": 25,
+  "disaster_at": "2026-12-21T14:46:00Z",
+  "restore_started_at": "2026-12-21T14:53:19.634Z",
+  "verified_at": "2026-12-21T14:53:24.879Z",
+  "rows_after": 20,
+  "checksum_after": "c468a3d1fbaae43f48c4f9af24980bb0",
+  "rows_lost": 5,
+  "approval_wait_seconds": 96,
+  "rpo_seconds": 7,
+  "rto_seconds": 445,
+  "verdict": "pass",
+  "notes": "session stop and start 313 s including approvals 96 s; postgres-0 and the app ready 111 s after the node was up"
+}
