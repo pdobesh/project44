@@ -460,7 +460,8 @@ Generated from `results/*.json`; do not edit by hand.
 | 1 | warm node, inject right after prepare | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
 | 2 | warm node, inject 4 minutes after the backup | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
 | 3 | fresh node (session stopped and started) | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
-| 4 | fresh node again, after run 3's finding was fixed (bootstrap wait) | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| 4 | fresh node again, before the fix was merged (same failure as run 3) | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
+| 5 | fresh node after the fix (bootstrap wait) | not measured yet | not measured yet | not measured yet | not measured yet | not measured yet |
 
 **`silent-stop`** (seconds)
 
