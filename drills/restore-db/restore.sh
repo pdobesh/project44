@@ -6,9 +6,9 @@
 # /items/checksum through the app Service's ClusterIP every 2 s, at most 5 minutes, until
 # the app answers 200 with the checksum restore.sh printed. That moment is verified_at:
 # RTO = verified_at - disaster_at. restore.sh's own records are passed through unchanged.
-# On a fresh node it first waits (at most 5 minutes, so that the wait, a backup lock, the restore and the 5-minute
-# check fit in the SSM document's 900 s) until
-# the node's bootstrap is done: user_data installs rl-backup.timer as its last step, after
+# On a fresh node it first waits until the node's bootstrap is done (at most 5 minutes, so
+# that the wait, a backup lock, the restore and the 5-minute check fit in the SSM
+# document's 900 s): user_data installs rl-backup.timer as its last step, after
 # Flux has applied monitoring, which can be minutes after postgres-0 and the app are ready.
 # The wait is printed (bootstrap_wait) and counts in the RTO: a real restore on a fresh node
 # has to wait too.

@@ -13,12 +13,13 @@ the read-only `default` profile.
 ## From the brief
 
 - [ ] **Three `restore-db` runs with RTO and RPO in `results/`; one has `fresh_node: true`.**
-  - File: `results/<UTC time>-restore-db-run{1,2,3,4}.json`, evidence in `results/evidence/<run>/`.
+  - File: `results/<UTC time>-restore-db-run{1,2,3,4,5}.json`, evidence in `results/evidence/<run>/`.
   - Check: `jq '{run, fresh_node, instance_changed, rpo_seconds, rto_seconds, verdict}' results/*-restore-db-run*.json`
-    shows runs 1, 2 and 4 with `verdict: pass` and `rpo_seconds` above 0, and run 4 with
-    `fresh_node: true` and `instance_changed: true`. Run 3, the first fresh-node run, failed
-    before anything was changed (the node's bootstrap had not installed the backup timer
-    yet); its record stays as the finding, and run 4 repeats it after the fix (see
+    shows runs 1, 2 and 5 with `verdict: pass` and `rpo_seconds` above 0, and run 5 with
+    `fresh_node: true` and `instance_changed: true`. Runs 3 and 4, fresh-node runs before
+    the fix was merged, failed before anything was changed (the node's bootstrap had not
+    installed the backup timer yet); their records stay as the finding, and run 5 repeats it
+    after the fix (see
     [drills/restore-db/README.md](../drills/restore-db/README.md)).
   - Check: `python3 tools/results_table.py --check` and the README table in "Disaster
     recovery" shows these numbers instead of `not measured yet`.
@@ -81,8 +82,8 @@ the read-only `default` profile.
     `validate` on every pull request that changes `infra/`.
 
 - [ ] **After `session.py stop` the backups are still there and the next start restores them
-  (run 4, the fresh-node run after run 3's fix).**
-  - File: the run 4 record: `fresh_node: true`, `instance_changed: true`, `verdict: pass`,
+  (run 5, the fresh-node run after the fix).**
+  - File: the run 5 record: `fresh_node: true`, `instance_changed: true`, `verdict: pass`,
     `backup_key` older than the new node's boot.
   - Check: the `backup` evidence taken after the new session started lists the keys of the
     session before.

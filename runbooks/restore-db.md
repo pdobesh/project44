@@ -13,7 +13,7 @@ newest good copy is in the backup bucket. The same procedure is the drill
   tools/drill.py evidence backup` shows the `timer` section `active`. The bootstrap installs
   the backup timer as its last step, minutes after the app is Ready; until then the restore
   stops at stage `timer` (the SSM step waits for it up to 5 minutes by itself). Found by
-  `restore-db` run 3, see [drills/restore-db/README.md](../drills/restore-db/README.md).
+  `restore-db` runs 3 and 4, see [drills/restore-db/README.md](../drills/restore-db/README.md).
 - The AWS profile `project44-rl-operator` (bootstrap output `operator_aws_config`).
 - **The time of the damage** in UTC, as `yyyy-mm-ddThh:mm:ssZ`. This is the one input that
   matters: the restore takes the newest backup that **started before** it. Take the

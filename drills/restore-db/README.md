@@ -65,7 +65,8 @@ Run it again; it is not a defect of the restore.
 python3 tools/drill.py restore-db --run 1                  # warm node, inject right after prepare
 python3 tools/drill.py restore-db --run 2                  # warm node, inject 4 minutes after the backup
 python3 tools/drill.py restore-db --run 3 --fresh-node     # session stop and start between inject and restore
-python3 tools/drill.py restore-db --run 4 --fresh-node     # run 3 again, after its finding was fixed
+python3 tools/drill.py restore-db --run 4 --fresh-node     # run 3 again (made before the fix was merged)
+python3 tools/drill.py restore-db --run 5 --fresh-node     # the fresh-node run after the fix
 ```
 
 Run 3 (2026-12-21) failed, and its record stays: the tool waited for `postgres-0` and the
@@ -74,8 +75,11 @@ installed `rl-backup.timer` yet (its last step). `restore.sh` could not stop a t
 not exist and exited 5 before it downloaded or changed anything. Fixed: `restore.sh` checks
 for the timer first and stops at stage `timer` with a clear message, and the drill's
 `restore` step waits for the bootstrap (`bootstrap_wait`), at most 5 minutes. The wait counts
-in the RTO, as it would in a real restore on a fresh node. Run 4 is the fresh-node run after
-the fix.
+in the RTO, as it would in a real restore on a fresh node. Run 4 was made before that fix
+was merged: the new node took the scripts from `main` (`user_data` downloads the commit of
+the session run), so it failed the same way, which confirms the cause (the new node was up
+129 s before postgres-0 and the app were ready, and the timer was still missing). Its record
+stays too. Run 5 is the fresh-node run after the fix.
 
 Run 2 waits 240 s between `prepare` and `inject` (`--inject-delay` overrides), so the RPO
 is close to the 5-minute interval: the honest number. Run 3 stops and starts the session
