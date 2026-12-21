@@ -38,7 +38,8 @@ DR_NAME = re.compile(r"^\d{8}T\d{6}Z-(restore-db|silent-stop)-run(\d+)$")
 DR_PLAN = {
     "restore-db": {1: "warm node, inject right after prepare",
                    2: "warm node, inject 4 minutes after the backup",
-                   3: "fresh node (session stopped and started)"},
+                   3: "fresh node (session stopped and started)",
+                   4: "fresh node again, after run 3's finding was fixed (bootstrap wait)"},
     "silent-stop": {1: "with the rule (a run without it was not made)",
                     2: "with the rule, repeated"},
 }

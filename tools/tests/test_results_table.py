@@ -123,8 +123,8 @@ def test_dr_table_without_results_says_not_measured_yet(tmp_path):
     assert "old dr" not in text and text.endswith(f"{rt.DR_END}\n\nend\n")
     dr = text.split(rt.DR_BEGIN)[1].split(rt.DR_END)[0]
     restore_rows = [l for l in dr.splitlines() if l.startswith("| ") and "restore" not in l
-                    and l.split("|")[1].strip() in {"1", "2", "3"}]
-    assert len(restore_rows) == 5  # three restore-db runs and two silent-stop runs
+                    and l.split("|")[1].strip() in {"1", "2", "3", "4"}]
+    assert len(restore_rows) == 6  # four restore-db runs and two silent-stop runs
     assert all(rt.NOT_YET in l for l in restore_rows)
     assert not any(ch.isdigit() for l in restore_rows for ch in l.split("|", 3)[3])
     assert rt.main(["--check"], root=root) == 0
@@ -149,12 +149,12 @@ def test_newest_file_of_a_run_wins_and_extra_runs_get_a_row(tmp_path):
     root = setup_dr(tmp_path, {
         "20270110T181200Z-restore-db-run1": restore_record(1, rpo_seconds=1),
         "20270111T181200Z-restore-db-run1": restore_record(1, rpo_seconds=2),
-        "20270112T181200Z-restore-db-run4": restore_record(4, verdict="fail"),
+        "20270112T181200Z-restore-db-run5": restore_record(5, verdict="fail"),
     })
     assert rt.main([], root=root) == 0
     text = dr_text(root)
     assert "| 1 | warm node, inject right after prepare | no | 2 |" in text
-    assert "| 4 | extra run | no |" in text and "| fail |" in text
+    assert "| 5 | extra run | no |" in text and "| fail |" in text
 
 
 def test_dr_records_do_not_break_the_brief_3_table(tmp_path):

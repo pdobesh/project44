@@ -9,7 +9,11 @@ newest good copy is in the backup bucket. The same procedure is the drill
 
 - A running session: `python3 tools/session.py start` (you approve it in the environment
   `infra`). On a replaced node, wait until `postgres-0` and the app are Ready
-  (`python3 tools/drill.py evidence cluster`).
+  (`python3 tools/drill.py evidence cluster`) **and** the node's bootstrap is done: `python3
+  tools/drill.py evidence backup` shows the `timer` section `active`. The bootstrap installs
+  the backup timer as its last step, minutes after the app is Ready; until then the restore
+  stops at stage `timer` (the SSM step waits for it up to 5 minutes by itself). Found by
+  `restore-db` run 3, see [drills/restore-db/README.md](../drills/restore-db/README.md).
 - The AWS profile `project44-rl-operator` (bootstrap output `operator_aws_config`).
 - **The time of the damage** in UTC, as `yyyy-mm-ddThh:mm:ssZ`. This is the one input that
   matters: the restore takes the newest backup that **started before** it. Take the
@@ -85,6 +89,7 @@ One JSON line per event, in this order:
 
 | Event | Meaning |
 |---|---|
+| `bootstrap_wait` | (SSM step only) how long it waited for the node's bootstrap (`waited_seconds`; 0 on a node that is up) |
 | `restore_start` | the backup chosen (`key`, `backup_at`), the time you gave |
 | `restore_checked` | its SHA-256 file matches, the gzip stream is intact and pg_dump's completion line is present: nothing in the database has changed yet |
 | `pre_restore` | the database being replaced was saved under `postgres/pre-restore/` (`key`, `size_bytes`); absent when there was no database `app` |
@@ -101,6 +106,7 @@ the database, and the script checks it afterwards.
 |---|---|
 | `identity`, `list`, `download` | no route or no role for S3; see [backup-too-old.md](backup-too-old.md) for `AccessDenied` |
 | `select` | no verified backup before `Before`, or a back-dated key was chosen |
+| `timer` | `rl-backup.timer` is not installed: the node's bootstrap has not finished (`bootstrap done` in `/var/log/project44-bootstrap.log`). Nothing was downloaded or changed; wait and run it again |
 | `lock` | a backup was still running after 240 s |
 | `checksum` | the dump does not match its `.sha256`, is not a valid gzip or is incomplete: that backup is unusable, pick an earlier `Before` |
 | `pod-ready`, `inspect` | `postgres-0` is not Ready |

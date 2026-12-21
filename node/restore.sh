@@ -16,7 +16,9 @@
 #     made to fake another key's LastModified) stops the restore;
 #  2. stop rl-backup.timer and take the backup lock (waits for a running backup); an EXIT
 #     trap releases the lock, starts the timer again if it was running, and removes the
-#     temporary directory, on every exit path;
+#     temporary directory, on every exit path. A node whose bootstrap has not finished has
+#     no timer unit yet: the restore stops here (stage "timer"), because the timer that
+#     user_data enables later would start a backup in the middle of it;
 #  3. download the dump and its .sha256 into the temporary directory; check the dump's
 #     own LastModified again (from the download, not the listing), the checksum, the gzip
 #     stream, and that the dump is complete;
@@ -143,7 +145,10 @@ fi
 log restore_start key "$best" backup_at "$backup_at" before "$before" skipped_backdated "$skipped"
 
 # 2. No backup while the database is being replaced: a dump of a half-restored database
-# must never become the newest backup.
+# must never become the newest backup. user_data installs the timer as its last step: on a
+# fresh node it is missing until the bootstrap is done.
+[[ "$(systemctl show -p LoadState --value rl-backup.timer 2>/dev/null)" == loaded ]] ||
+  fail timer "rl-backup.timer is not installed: the node's bootstrap has not finished; wait for 'bootstrap done' in /var/log/project44-bootstrap.log"
 timer_was=$(systemctl is-active rl-backup.timer || true)
 timer_stopped=1
 systemctl stop rl-backup.timer
