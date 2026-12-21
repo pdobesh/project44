@@ -1,0 +1,6 @@
+{"ts":"2026-12-21T10:48:47.482Z","event":"start","profile":"backup","pod":"none"}
+{"ts":"2026-12-21T10:48:47.501Z","event":"section","name":"timer","rc":"0","text":"active\nNextElapseUSecRealtime=\nLastTriggerUSec=\nActiveState=active\nSubState=waiting\nResult=success\nExecMainStatus=0\nActiveState=inactive"}
+{"ts":"2026-12-21T10:48:47.504Z","event":"section","name":"run-log","rc":"0","text":"no run log yet"}
+{"ts":"2026-12-21T10:48:48.273Z","event":"section","name":"objects","rc":"0","text":"postgres/app/app-20261221T094751Z.sql.gz.sha256\t94\t2026-12-21T09:47:53+00:00\npostgres/app/app-20261221T095301Z.sql.gz\t399\t2026-12-21T09:53:02+00:00\npostgres/app/app-20261221T095301Z.sql.gz.sha256\t94\t2026-12-21T09:53:03+00:00\npostgres/app/app-20261221T095811Z.sql.gz\t970\t2026-12-21T09:58:12+00:00\npostgres/app/app-20261221T095811Z.sql.gz.sha256\t94\t2026-12-21T09:58:13+00:00"}
+{"ts":"2026-12-21T10:48:48.278Z","event":"section","name":"metrics","rc":"0","text":"grep: /var/lib/node_exporter/textfile/rl_backup.prom: No such file or directory\n(no rl_backup_* metric lines)"}
+{"ts":"2026-12-21T10:48:48.280Z","event":"end","profile":"backup"}

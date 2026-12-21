@@ -1,0 +1,4 @@
+{"ts":"2026-12-18T15:34:03.577Z","event":"start","drill":"silent-stop","step":"inject"}
+{"ts":"2026-12-18T15:34:03.590Z","event":"inject_start","drill":"silent-stop","last_success":"1797607960"}
+{"ts":"2026-12-18T15:34:03.623Z","event":"injected","drill":"silent-stop","last_success_at":"2026-12-18T15:32:40Z","last_success_age_seconds":"83","timer":"inactive","service":"inactive"}
+{"ts":"2026-12-18T15:34:03.626Z","event":"end","drill":"silent-stop","step":"inject","rc":"0"}

@@ -12,7 +12,9 @@ the read-only `default` profile.
 
 ## From the brief
 
-- [ ] **Three `restore-db` runs with RTO and RPO in `results/`; one has `fresh_node: true`.**
+- [x] **Three `restore-db` runs with RTO and RPO in `results/`; one has `fresh_node: true`.**
+  - Seen 2026-12-21: runs 1, 2 and 5 pass (RPO 4, 255 and 7 s; RTO 7, 9 and 445 s), run 5
+    with `fresh_node: true` and `instance_changed: true`; runs 3 and 4 fail as described.
   - File: `results/<UTC time>-restore-db-run{1,2,3,4,5}.json`, evidence in `results/evidence/<run>/`.
   - Check: `jq '{run, fresh_node, instance_changed, rpo_seconds, rto_seconds, verdict}' results/*-restore-db-run*.json`
     shows runs 1, 2 and 5 with `verdict: pass` and `rpo_seconds` above 0, and run 5 with
@@ -24,7 +26,9 @@ the read-only `default` profile.
   - Check: `python3 tools/results_table.py --check` and the README table in "Disaster
     recovery" shows these numbers instead of `not measured yet`.
 
-- [ ] **`silent-stop` has two records with the rule, both detected.** (Changed from "one
+- [x] **`silent-stop` has two records with the rule, both detected.** Seen 2026-12-18:
+  973 s and 976 s from the last success, both `pass`; `poll-firing` shows only
+  `BackupTooOld` and the always-firing `Watchdog`. (Changed from "one
   `detected: false` and one `detected: true`": the rule was merged before any run and the
   owner chose to keep it, PLAN.md risk 19. The run without the rule is not made; the README
   says so.)
@@ -63,7 +67,11 @@ the read-only `default` profile.
 
 ## Additional checks
 
-- [ ] **`restore` run twice: same checksum, exit 0 both times.**
+- [x] **`restore` run twice: same checksum, exit 0 both times.** Seen 2026-12-18: after
+  run 2, the owner ran the SSM step `restore` again with run 2's `disaster_at` as `Before`
+  (status `Success`); `restored` showed the same `checksum_after` as run 2 and a
+  `pre_restore` record with a second key under `postgres/pre-restore/`. That second restore
+  was run by hand, so it has no record in `results/`.
   - File: the `restore-db` run's `notes` and the `backup` evidence in `results/evidence/<run>/`.
   - Check: the second `restore` on the warm node shows the same `checksum_after`, and the
     `backup` profile lists a second object under `postgres/pre-restore/`.
@@ -81,15 +89,19 @@ the read-only `default` profile.
     reports every run as pass. The `infra` workflow runs the same tests in its job
     `validate` on every pull request that changes `infra/`.
 
-- [ ] **After `session.py stop` the backups are still there and the next start restores them
+- [x] **After `session.py stop` the backups are still there and the next start restores them
   (run 5, the fresh-node run after the fix).**
   - File: the run 5 record: `fresh_node: true`, `instance_changed: true`, `verdict: pass`,
     `backup_key` older than the new node's boot.
   - Check: the `backup` evidence taken after the new session started lists the keys of the
     session before.
+  - Seen 2026-12-21: run 5 restored `app-20261221T144553Z` (taken on the old node) on the
+    new node, checksum matched, `pass`.
 
-- [ ] **`BackupTooOld` stays inactive on a healthy node for a whole session, including the
-  first 20 minutes after boot.**
+- [x] **`BackupTooOld` stays inactive on a healthy node for a whole session, including the
+  first 20 minutes after boot.** Seen: 2026-12-18 at 22 and 90 minutes after boot, and
+  2026-12-21 about 20 minutes after run 5's new node booted, before the stop; only
+  `Watchdog` was active each time.
   - File: `tests/alerts/alerts.test.yaml`, the `BackupTooOld` cases (promtool: does not fire
     on a fresh node before the first backup), run by the `monitoring` workflow.
   - Check (owner, live): `python3 tools/drill.py evidence alerts` at the start of a session,
@@ -97,8 +109,10 @@ the read-only `default` profile.
 
 ## Phase checkpoints still to confirm
 
-- [ ] `backup-audit.yml` green on a manual run (Phase 8).
-- [ ] The security agent has been run on the whole tree and the GitHub settings (Phase 8).
+- [x] `backup-audit.yml` green on a manual run (Phase 8): run 50307458318 on 2026-12-18,
+  16 pass lines, nothing else in the log.
+- [x] The security agent has been run on the whole tree and the GitHub settings (Phase 8):
+  2026-12-18 after the bootstrap, verdict PASS.
 - [ ] The understanding check ([understanding-check.md](understanding-check.md)) has been
   done by the owner.
 - [ ] Owner decision recorded: when to empty and delete the backup bucket (before the

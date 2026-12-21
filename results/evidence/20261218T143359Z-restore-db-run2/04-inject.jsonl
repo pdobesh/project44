@@ -1,0 +1,4 @@
+{"ts":"2026-12-18T14:41:54.328Z","event":"start","drill":"restore-db","step":"inject"}
+{"ts":"2026-12-18T14:41:54.338Z","event":"inject_start","drill":"restore-db","late_rows":"5","prepared_backup":"postgres/app/app-20261218T143739Z.sql.gz"}
+{"ts":"2026-12-18T14:41:55.001Z","event":"injected","drill":"restore-db","late_rows":"5","rows_before":"45","max_id_before":"45","checksum_before":"8a9a944f655922ca40b3514924206af4","disaster_at":"2026-12-18T14:41:54Z"}
+{"ts":"2026-12-18T14:41:55.004Z","event":"end","drill":"restore-db","step":"inject","rc":"0"}

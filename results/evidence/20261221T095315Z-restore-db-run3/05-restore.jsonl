@@ -1,0 +1,6 @@
+{"ts":"2026-12-21T10:48:32.931Z","event":"start","drill":"restore-db","step":"restore"}
+{"ts":"2026-12-21T10:48:32.964Z","event":"restore_started","drill":"restore-db","before":"2026-12-21T09:58:17Z","before_from":"argument","restore_started_at":"2026-12-21T10:48:32.962Z"}
+{"ts":"2026-12-21T10:48:34.313Z","event":"restore_start","key":"postgres/app/app-20261221T095811Z.sql.gz","backup_at":"2026-12-21T09:58:11Z","before":"2026-12-21T09:58:17Z","skipped_backdated":"0"}
+{"ts":"2026-12-21T10:48:34.343Z","event":"timer","unit":"rl-backup.timer","state":"inactive","before":"inactive"}
+{"ts":"2026-12-21T10:48:34.353Z","event":"error","reason":"restore.sh failed","rc":"5"}
+{"ts":"2026-12-21T10:48:34.357Z","event":"end","drill":"restore-db","step":"restore","rc":"5"}

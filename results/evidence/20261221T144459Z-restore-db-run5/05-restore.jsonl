@@ -1,0 +1,10 @@
+{"ts":"2026-12-21T14:53:09.581Z","event":"start","drill":"restore-db","step":"restore"}
+{"ts":"2026-12-21T14:53:19.625Z","event":"bootstrap_wait","drill":"restore-db","waited_seconds":"10"}
+{"ts":"2026-12-21T14:53:19.637Z","event":"restore_started","drill":"restore-db","before":"2026-12-21T14:46:00Z","before_from":"argument","restore_started_at":"2026-12-21T14:53:19.634Z"}
+{"ts":"2026-12-21T14:53:21.334Z","event":"restore_start","key":"postgres/app/app-20261221T144553Z.sql.gz","backup_at":"2026-12-21T14:45:53Z","before":"2026-12-21T14:46:00Z","skipped_backdated":"0"}
+{"ts":"2026-12-21T14:53:22.194Z","event":"restore_checked","key":"postgres/app/app-20261221T144553Z.sql.gz","sha256":"match"}
+{"ts":"2026-12-21T14:53:23.575Z","event":"pre_restore","key":"postgres/pre-restore/app-20261221T145322Z.sql.gz","size_bytes":"399"}
+{"ts":"2026-12-21T14:53:24.662Z","event":"restore_done","key":"postgres/app/app-20261221T144553Z.sql.gz","backup_at":"2026-12-21T14:45:53Z","rows":"20","max_id":"20","checksum":"c468a3d1fbaae43f48c4f9af24980bb0","pre_restore_key":"postgres/pre-restore/app-20261221T145322Z.sql.gz","duration_seconds":"5"}
+{"ts":"2026-12-21T14:53:24.697Z","event":"timer","unit":"rl-backup.timer","state":"active","before":"active"}
+{"ts":"2026-12-21T14:53:24.880Z","event":"restored","drill":"restore-db","restore_started_at":"2026-12-21T14:53:19.634Z","backup_key":"postgres/app/app-20261221T144553Z.sql.gz","backup_at":"2026-12-21T14:45:53Z","rows_after":"20","max_id_after":"20","checksum_after":"c468a3d1fbaae43f48c4f9af24980bb0","verified_at":"2026-12-21T14:53:24.879Z"}
+{"ts":"2026-12-21T14:53:24.884Z","event":"end","drill":"restore-db","step":"restore","rc":"0"}

@@ -1,0 +1,115 @@
+{"event": "poll", "n": 1}
+{"ts":"2026-12-18T16:03:02.858Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:03:02.936Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:03:03.018Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:49:02Z\",\"2026-12-18T15:50:22Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:02Z\",\"2026-12-18T15:48:52Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:33:02Z\",\"2026-12-18T16:03:02Z\"]]}"}
+{"ts":"2026-12-18T16:03:03.021Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 2}
+{"ts":"2026-12-18T16:03:39.464Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:03:39.549Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:03:39.638Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:59Z\",\"2026-12-18T15:50:19Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:59Z\",\"2026-12-18T15:48:49Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:33:39Z\",\"2026-12-18T16:03:39Z\"]]}"}
+{"ts":"2026-12-18T16:03:39.642Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 3}
+{"ts":"2026-12-18T16:04:15.536Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:04:15.612Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:04:15.691Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:55Z\",\"2026-12-18T15:50:15Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:55Z\",\"2026-12-18T15:48:45Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:34:15Z\",\"2026-12-18T16:04:15Z\"]]}"}
+{"ts":"2026-12-18T16:04:15.694Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 4}
+{"ts":"2026-12-18T16:04:55.307Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:04:55.384Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:04:55.476Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:55Z\",\"2026-12-18T15:50:15Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:55Z\",\"2026-12-18T15:48:45Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:34:55Z\",\"2026-12-18T16:04:55Z\"]]}"}
+{"ts":"2026-12-18T16:04:55.479Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 5}
+{"ts":"2026-12-18T16:05:31.088Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:05:31.172Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:05:31.254Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:49:01Z\",\"2026-12-18T15:50:21Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:01Z\",\"2026-12-18T15:48:51Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:35:31Z\",\"2026-12-18T16:05:31Z\"]]}"}
+{"ts":"2026-12-18T16:05:31.257Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 6}
+{"ts":"2026-12-18T16:06:09.577Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:06:09.659Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:06:09.742Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:59Z\",\"2026-12-18T15:50:19Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:59Z\",\"2026-12-18T15:48:49Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:36:09Z\",\"2026-12-18T16:06:09Z\"]]}"}
+{"ts":"2026-12-18T16:06:09.746Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 7}
+{"ts":"2026-12-18T16:06:46.197Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:06:46.277Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:06:46.357Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:56Z\",\"2026-12-18T15:50:16Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:56Z\",\"2026-12-18T15:48:46Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:36:46Z\",\"2026-12-18T16:06:46Z\"]]}"}
+{"ts":"2026-12-18T16:06:46.360Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 8}
+{"ts":"2026-12-18T16:07:25.044Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:07:25.125Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:07:25.206Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:55Z\",\"2026-12-18T15:50:15Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:55Z\",\"2026-12-18T15:48:45Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:37:25Z\",\"2026-12-18T16:07:25Z\"]]}"}
+{"ts":"2026-12-18T16:07:25.209Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 9}
+{"ts":"2026-12-18T16:08:01.520Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:08:01.618Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:08:01.701Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:49:01Z\",\"2026-12-18T15:50:21Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:01Z\",\"2026-12-18T15:48:51Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:38:01Z\",\"2026-12-18T16:08:01Z\"]]}"}
+{"ts":"2026-12-18T16:08:01.704Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 10}
+{"ts":"2026-12-18T16:08:39.552Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:08:39.637Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:08:39.721Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:59Z\",\"2026-12-18T15:50:19Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:59Z\",\"2026-12-18T15:48:49Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:38:39Z\",\"2026-12-18T16:08:39Z\"]]}"}
+{"ts":"2026-12-18T16:08:39.724Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 11}
+{"ts":"2026-12-18T16:09:22.179Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:09:22.260Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:09:22.344Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:49:02Z\",\"2026-12-18T15:50:22Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:02Z\",\"2026-12-18T15:48:52Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:39:22Z\",\"2026-12-18T16:09:22Z\"]]}"}
+{"ts":"2026-12-18T16:09:22.347Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 12}
+{"ts":"2026-12-18T16:10:00.906Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:10:00.987Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:10:01.068Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:49:00Z\",\"2026-12-18T15:50:20Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:00Z\",\"2026-12-18T15:48:50Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:40:00Z\",\"2026-12-18T16:10:00Z\"]]}"}
+{"ts":"2026-12-18T16:10:01.071Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 13}
+{"ts":"2026-12-18T16:10:39.746Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:10:39.869Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:10:40.048Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:59Z\",\"2026-12-18T15:50:19Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:59Z\",\"2026-12-18T15:48:49Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:40:39Z\",\"2026-12-18T16:10:39Z\"]]}"}
+{"ts":"2026-12-18T16:10:40.052Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 14}
+{"ts":"2026-12-18T16:11:16.369Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:11:16.458Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:11:16.545Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:56Z\",\"2026-12-18T15:50:16Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:56Z\",\"2026-12-18T15:48:46Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:41:16Z\",\"2026-12-18T16:11:16Z\"]]}"}
+{"ts":"2026-12-18T16:11:16.548Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 15}
+{"ts":"2026-12-18T16:11:54.446Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:11:54.530Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:11:54.612Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:54Z\",\"2026-12-18T15:50:14Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:54Z\",\"2026-12-18T15:48:44Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:41:54Z\",\"2026-12-18T16:11:54Z\"]]}"}
+{"ts":"2026-12-18T16:11:54.615Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 16}
+{"ts":"2026-12-18T16:12:32.134Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:12:32.216Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:12:32.298Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:49:02Z\",\"2026-12-18T15:50:22Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:02Z\",\"2026-12-18T15:48:52Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:42:32Z\",\"2026-12-18T16:12:32Z\"]]}"}
+{"ts":"2026-12-18T16:12:32.301Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 17}
+{"ts":"2026-12-18T16:13:11.164Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:13:11.244Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:13:11.327Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:49:01Z\",\"2026-12-18T15:50:21Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:01Z\",\"2026-12-18T15:48:51Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:43:11Z\",\"2026-12-18T16:13:11Z\"]]}"}
+{"ts":"2026-12-18T16:13:11.330Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 18}
+{"ts":"2026-12-18T16:13:46.860Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:13:46.935Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:13:47.011Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:56Z\",\"2026-12-18T15:50:16Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:56Z\",\"2026-12-18T15:48:46Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:43:46Z\",\"2026-12-18T16:13:46Z\"]]}"}
+{"ts":"2026-12-18T16:13:47.014Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 19}
+{"ts":"2026-12-18T16:14:23.503Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:14:23.580Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:14:23.658Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:49:03Z\",\"2026-12-18T15:50:23Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:03Z\",\"2026-12-18T15:48:53Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:44:23Z\",\"2026-12-18T16:14:23Z\"]]}"}
+{"ts":"2026-12-18T16:14:23.661Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 20}
+{"ts":"2026-12-18T16:15:02.847Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:15:02.931Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:15:03.017Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:49:02Z\",\"2026-12-18T15:50:22Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:02Z\",\"2026-12-18T15:48:52Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:45:02Z\",\"2026-12-18T16:15:02Z\"]]}"}
+{"ts":"2026-12-18T16:15:03.020Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 21}
+{"ts":"2026-12-18T16:15:40.206Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:15:40.285Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"since\":\"2026-12-18T16:15:23.224390395Z\",\"on\":\"container=node-exporter,endpoint=http-metrics,instance=10.42.1.49:9100,job=node-exporter,namespace=monitoring-node,pod=kps-prometheus-node-exporter-mz8sc,service=kps-prometheus-node-exporter\"}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:15:40.366Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:49:00Z\",\"2026-12-18T15:50:20Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:48:00Z\",\"2026-12-18T15:48:50Z\"],[\"2026-12-18T16:15:30Z\",\"2026-12-18T16:15:40Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:45:40Z\",\"2026-12-18T16:15:40Z\"]]}"}
+{"ts":"2026-12-18T16:15:40.370Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 22}
+{"ts":"2026-12-18T16:16:18.040Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:16:18.121Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"since\":\"2026-12-18T16:15:23.224390395Z\",\"on\":\"container=node-exporter,endpoint=http-metrics,instance=10.42.1.49:9100,job=node-exporter,namespace=monitoring-node,pod=kps-prometheus-node-exporter-mz8sc,service=kps-prometheus-node-exporter\"}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:16:18.204Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:58Z\",\"2026-12-18T15:50:18Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:58Z\",\"2026-12-18T15:48:48Z\"],[\"2026-12-18T16:15:28Z\",\"2026-12-18T16:16:18Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:46:18Z\",\"2026-12-18T16:16:18Z\"]]}"}
+{"ts":"2026-12-18T16:16:18.207Z","event":"end","profile":"alerts"}
+{"event": "poll", "n": 23}
+{"ts":"2026-12-18T16:16:57.501Z","event":"start","profile":"alerts","pod":"none"}
+{"ts":"2026-12-18T16:16:57.587Z","event":"section","name":"active","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"since\":\"2026-12-18T16:15:23.224390395Z\",\"on\":\"container=node-exporter,endpoint=http-metrics,instance=10.42.1.49:9100,job=node-exporter,namespace=monitoring-node,pod=kps-prometheus-node-exporter-mz8sc,service=kps-prometheus-node-exporter\"}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"since\":\"2026-12-18T14:05:33.455844798Z\",\"on\":\"\"}"}
+{"ts":"2026-12-18T16:16:57.665Z","event":"section","name":"history","rc":"0","text":"{\"alert\":\"BackupTooOld\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:48:57Z\",\"2026-12-18T15:50:17Z\"],[\"2026-12-18T16:16:27Z\",\"2026-12-18T16:16:57Z\"]]}\n{\"alert\":\"BackupTooOld\",\"state\":\"pending\",\"intervals\":[[\"2026-12-18T15:47:57Z\",\"2026-12-18T15:48:47Z\"],[\"2026-12-18T16:15:27Z\",\"2026-12-18T16:16:17Z\"]]}\n{\"alert\":\"Watchdog\",\"state\":\"firing\",\"intervals\":[[\"2026-12-18T15:46:57Z\",\"2026-12-18T16:16:57Z\"]]}"}
+{"ts":"2026-12-18T16:16:57.669Z","event":"end","profile":"alerts"}

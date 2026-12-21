@@ -99,6 +99,11 @@ def num(value) -> str:
     return str(int(value)) if float(value).is_integer() else f"{value:.1f}"
 
 
+def dr_num(value) -> str:
+    """A measured value of a DR record; a failed step leaves it null: shown as a dash."""
+    return "–" if value is None else num(value)
+
+
 def yes_no(value) -> str:
     return "yes" if value else "no"
 
@@ -117,8 +122,8 @@ def dr_table(found: dict[tuple[str, int], dict]) -> str:
         if r is None:
             out.append(f"| {n} | {setup} | {NOT_YET} | {NOT_YET} | {NOT_YET} | {NOT_YET} | {NOT_YET} |")
         else:
-            out.append(f"| {n} | {setup} | {yes_no(r['fresh_node'])} | {num(r['rpo_seconds'])} "
-                       f"| {num(r['rto_seconds'])} | {num(r['rows_lost'])} / {num(r['late_rows'])} "
+            out.append(f"| {n} | {setup} | {yes_no(r['fresh_node'])} | {dr_num(r['rpo_seconds'])} "
+                       f"| {dr_num(r['rto_seconds'])} | {dr_num(r['rows_lost'])} / {dr_num(r['late_rows'])} "
                        f"| {r['verdict']} |")
     out += ["", "**`silent-stop`** (seconds)", "",
             "| Run | Setup | Detected | From last success | From inject | Verdict |",

@@ -157,6 +157,14 @@ def test_newest_file_of_a_run_wins_and_extra_runs_get_a_row(tmp_path):
     assert "| 6 | extra run | no |" in text and "| fail |" in text
 
 
+def test_a_failed_run_with_null_values_shows_dashes(tmp_path):
+    root = setup_dr(tmp_path, {"20270112T181200Z-restore-db-run3": restore_record(
+        3, fresh_node=True, rpo_seconds=None, rto_seconds=None, rows_lost=None, verdict="fail")})
+    assert rt.main([], root=root) == 0
+    assert "| 3 | fresh node (session stopped and started) | yes | – | – | – / 5 | fail |" in dr_text(root)
+    assert rt.main(["--check"], root=root) == 0
+
+
 def test_dr_records_do_not_break_the_brief_3_table(tmp_path):
     root = setup_dr(tmp_path, {"20270110T181200Z-restore-db-run1": restore_record(1)})
     assert rt.main([], root=root) == 0
