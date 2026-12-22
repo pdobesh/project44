@@ -4,6 +4,17 @@ PostgreSQL in the k3s cluster, backed up every 5 minutes from the node to S3, re
 script whose result is measured (RTO and RPO), and an alert that catches a backup job which
 stops silently.
 
+Status (2026-12-22): **built, drilled and measured; four acceptance items are open.** The
+bootstrap is applied, the GitHub settings and secrets are in place, and `backup-audit` is
+green. `restore-db` runs 1, 2 and 5 and both `silent-stop` runs pass. `restore-db` run 3
+failed on a fresh node and led to a fix; run 4 failed the same way, because it was made
+before the fix was merged
+([drills/restore-db/README.md](drills/restore-db/README.md)). Still open: the first expired
+dumps (due 2026-12-26), and three steps of the owner: the password check of the Terraform
+states, the understanding check, and the date to empty and delete the backup bucket. The
+evidence for every item is in [docs/acceptance-brief4.md](docs/acceptance-brief4.md). The
+dated paragraphs below are history.
+
 Status (2026-12-17): **code complete.** Phases 1–8 are merged to `main` (public repository
 `pdobesh/project44`), CI is green, and the GitHub settings (ruleset `protect-main`,
 environments `infra` and `cleanup`, rebase only) are in place. Open, all owner-run: the
@@ -131,7 +142,8 @@ does not require one: detection time is read from Prometheus (`ALERTS`), as in B
 | (b) E-mail through SNS: a small relay on the node host receives Alertmanager's webhook and calls `sns:Publish` with the instance profile; the owner confirms the e-mail subscription | One more host service, `sns:Publish` on one topic for the node role, any pod can reach the relay (rate limit needed). |
 | (c) A push service (ntfy) or SES SMTP | Needs a secret URL or SMTP credentials (an IAM access key) in the cluster: rejected. |
 
-Default if the owner does not decide before Phase 7: (a).
+Default if the owner does not decide before Phase 7: (a). No other choice was made, so (a)
+applies: there is no receiver.
 
 ---
 
@@ -389,7 +401,11 @@ Three runs (owner):
 
 **Checkpoint:** three records with `verdict: pass`, RPO > 0 in each, run 3 with
 `fresh_node: true` and `instance_changed: true`; `restore` run a second time on the warm node
-leaves the checksum unchanged and adds a second `pre-restore` object.
+leaves the checksum unchanged and adds a `pre-restore` object (the first restore has nothing
+to save, because `inject` dropped the database).
+
+As run (2026-12-18 and 2026-12-21): five runs. Runs 3 and 4 failed on the fresh node before
+anything was changed; the fresh-node run that passes is run 5.
 
 ### Phase 7 — Drill `silent-stop`
 
@@ -506,6 +522,9 @@ One file per run: `results/<UTC yyyymmddTHHMMSSZ>-<drill>-run<N>.json`, written 
 
 ## 10. Acceptance checklist (from the brief)
 
+This is the list as planned, so its boxes stay empty. What was checked, when, and the
+evidence are in [docs/acceptance-brief4.md](docs/acceptance-brief4.md).
+
 - [ ] Three `restore-db` runs with RTO and RPO in `results/`; one has `fresh_node: true`.
 - [ ] `silent-stop` has two records with the rule, both detected (the brief asked for one
       `detected: false` run before the rule; not made, see risk 19).
@@ -526,7 +545,7 @@ Additional checks
       `s3:PutObject` outside `postgres/` denied, nothing on the state bucket.
 - [ ] `terraform test` in `infra/bootstrap` passes.
 - [ ] After `session.py stop` the backups are still there and the next start restores them
-      (run 3).
+      (run 3; as run, run 5).
 - [ ] `BackupTooOld` stays inactive on a healthy node for a whole session, including the
       first 20 minutes after boot.
 

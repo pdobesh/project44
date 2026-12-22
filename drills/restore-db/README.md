@@ -37,7 +37,8 @@ document `project44-rl-drill` takes the parameters `Drill`, `Step` and `Before`
 | `cleanup` | makes sure `rl-backup.timer` is active and removes the state file. The `pre-restore` copies stay in the bucket (the node cannot delete; the lifecycle expires them) |
 
 Run `restore` a second time on the warm node, with or without `Before`: the checksum is
-unchanged and a second `pre-restore` object appears (it is safe to run twice).
+unchanged and a `pre-restore` object appears (it is safe to run twice). The first restore on
+a warm node leaves none: `inject` has dropped the database, so there is nothing to save.
 
 ## Events (JSON lines, node clock)
 
@@ -116,7 +117,9 @@ No instance ID, bucket name, account ID or object content is in a record.
 ## What to look at
 
 - `restore_done` against `prepared`: the same checksum.
-- The `pre_restore` record: the old database was saved before it was replaced.
+- The `pre_restore` record: the old database was saved before it was replaced. It is there
+  only when a database `app` existed: on a fresh node (run 5) or in a second restore. Right
+  after `inject` on a warm node, `restore_done` shows `pre_restore_key` as `none`.
 - The gap between `restore_started_at` and `verified_at`: lock wait, download, load, and the
   first answer of the app.
 - Grafana: the app's `/items` errors between `disaster_at` and `verified_at`.
