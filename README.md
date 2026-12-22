@@ -1,17 +1,16 @@
 # project44 — Restore drill
 
 Brief 4: PostgreSQL in k3s, backups to S3 every 5 minutes, and a scripted restore with
-measured RTO and RPO. The plan and its status are in [PLAN.md](PLAN.md).
+measured RTO and RPO. The results are in [Disaster recovery](#disaster-recovery), the plan
+and its status in [PLAN.md](PLAN.md), and the acceptance list with its evidence in
+[docs/acceptance-brief4.md](docs/acceptance-brief4.md).
 
-This repository starts as a copy of
+This repository started as a copy of
 [pdobesh/project43](https://github.com/pdobesh/project43) (Brief 3, "Drill lab") at commit
-`64af9ec`, with a fresh history. Until Phase 8 is done, the text below still describes the
-Brief 3 system. [docs/learning-log.md](docs/learning-log.md) keeps Brief 3's entries and
+`64af9ec`, with a fresh history: the node, Flux, monitoring, the alerts and the alert drills
+come from there. [docs/learning-log.md](docs/learning-log.md) keeps Brief 3's entries and
 [docs/acceptance.md](docs/acceptance.md) is Brief 2's acceptance record; both refer to
-project42 and project43 on purpose. The image digest in `deploy/app/kustomization.yaml`
-is project43's under the new name `ghcr.io/pdobesh/project44`: it does not exist there
-until the first `app.yml` run here builds the image and a digest bump PR replaces it.
-Start no node session before that bump is merged; `verify-digest` fails on `main` until then.
+project42 and project43 on purpose.
 
 A small Python service delivered to k3s on AWS by Flux. The image is deployed by
 digest and carries an SBOM and build provenance. A rollback is `git revert`.
@@ -19,12 +18,17 @@ digest and carries an SBOM and build provenance. A rollback is `git revert`.
 | Path | What |
 |---|---|
 | `app/` | Service (`/health`, `/metrics`, `/work`, `/items` on PostgreSQL, drill hooks), pytest, Dockerfile |
-| `infra/bootstrap/` | One-time, by the owner: S3 state bucket, GitHub OIDC, IAM roles for CI, node role, network (VPC, subnet, security group), budget alert |
+| `infra/bootstrap/` | One-time, by the owner: S3 buckets for the state and the backups, IAM roles for CI (GitHub OIDC), the node and the operator, the two SSM documents, network (VPC, subnet, security group), budget alert |
 | `infra/` | EC2 node with k3s and Flux in `user_data`, applied by `infra.yml` |
-| `deploy/` | kustomize for the app and `loadgen` (`app/`), admission policies (`policy/`), Flux (`flux-system/`), monitoring (`monitoring/`), alert rules and scrape monitors (`alerts/`) |
-| `runbooks/` | One runbook per alert, linked from its `runbook_url` |
+| `deploy/` | kustomize for the app and `loadgen` (`app/`), PostgreSQL (`db/`), namespaces (`namespaces/`), admission policies and Flux's identities (`policy/`), Flux (`flux-system/`), monitoring (`monitoring/`), alert rules and scrape monitors (`alerts/`) |
+| `node/` | Scripts that run on the node: the backup and its systemd timer, the restore, the entry points for drills and evidence |
+| `drills/` | One directory per drill: its steps, `expected.json` and a README |
+| `tools/` | For the owner and CI: sessions, the drill runner, redaction, the results tables, the digest bump |
+| `results/` | Drill records and their redacted evidence |
+| `runbooks/` | One runbook per alert, linked from its `runbook_url`, and [restore-db](runbooks/restore-db.md) |
+| `docs/` | Acceptance records, ADRs, the learning log, the understanding check |
 | `tests/alerts/` | promtool unit tests for the alert rules |
-| `.github/workflows/` | *(phase 2+)* app pipeline, digest verification, Terraform plan/apply |
+| `.github/workflows/` | App pipeline, digest verification, Terraform plan and apply, sessions and the nightly reaper, checks in kind, alert rules, drill records, backup audit, secrets scan |
 
 ## The service
 
@@ -69,9 +73,10 @@ copy terraform.tfvars.example terraform.tfvars   # fill in owner, repo, their ID
 terraform init
 terraform apply
 terraform output -raw gh_commands                # run the printed gh commands
+terraform output -raw gh_commands_backup         # and these two, for the backup audit
 ```
 
-The printed commands store the role ARNs and the state bucket name as **secrets**
+The printed commands store the role ARNs and the two bucket names as **secrets**
 (they contain the AWS account ID, and Actions logs of a public repository are public:
 secrets are masked there), the rest as variables, and finally `AWS_ENABLED=true`,
 which turns on the plan and apply jobs. The apply role ARN is a secret of the
@@ -90,7 +95,9 @@ has `ReadOnlyAccess`: they read only enumerated EC2 descriptions, attributes (us
 data) of the project's own node, the public AMI parameter, the node role and the state,
 so a pull request cannot read data in the account. The apply role cannot change the
 metadata options of a running node and launches only with IMDSv2 and hop limit 1.
-The node role allows Session Manager and nothing else (no SSM parameters).
+The node role allows Session Manager (no SSM parameters) and, in the backup bucket, put,
+get and list under `postgres/` with an explicit deny on deletes. Nothing else: it has no
+access to the state bucket.
 
 The roles trust GitHub's immutable OIDC subject
 (`repo:owner@<owner id>/repo@<repo id>:...`, see
@@ -147,29 +154,37 @@ the security group or the default tags takes effect at the next `session.py star
 `gotk-components.yaml` is the unmodified `flux install --export` of Flux v2.10.2
 (source, kustomize and helm controllers, network policies on); the kustomization pins
 the three controller images by digest. `gotk-sync.yaml` holds what Flux syncs: this public
-repository over HTTPS, branch `main`, every minute, with four Kustomizations (prune and
+repository over HTTPS, branch `main`, every minute, with six Kustomizations (prune and
 wait): `flux-system` (Flux itself), `policy` (admission policies: images by digest
-only, Services `ClusterIP` only; namespaces `app`,
+only, Services `ClusterIP` only; namespaces `app`, `db`,
 `monitoring` and `monitoring-node` with their labels from `deploy/namespaces/`, the
-identities `app-reconciler` and `monitoring-reconciler`), and `app` and `monitoring`,
-which wait for `policy`. `monitoring` is applied as `monitoring-reconciler`, which may
-manage only the HelmRelease and its OCIRepository in namespace `monitoring`. `app` is applied as `app-reconciler`, which may manage only
-Deployments and Services in namespace `app`: a change under `deploy/app/` cannot
-create RBAC, cluster-wide objects or pods elsewhere, nor drop the namespace's Pod
-Security or digest-only labels. `flux-system` enforces Pod Security `restricted` and
-digest-only images too. There is no `flux bootstrap` and no deploy key: Flux only
-reads a public repository.
+identities `app-reconciler`, `db-reconciler` and `monitoring-reconciler`), `app`, `db` and
+`monitoring`, which wait for `policy`, and `alerts`, which waits for `monitoring`.
+`monitoring` and `alerts` are applied as `monitoring-reconciler`, which may manage only
+HelmReleases, OCIRepositories, alert rules and scrape monitors in namespace `monitoring`.
+What the chart installs is applied by helm-controller as cluster-admin; the limit there is
+`verify-digest`, which checks the chart, its values and the host mounts.
+`db` is applied as `db-reconciler`, which may manage only StatefulSets, Services and
+NetworkPolicies in namespace `db`, and no Secret. `app` is applied as `app-reconciler`,
+which may manage only Deployments and Services in namespace `app`: a change under
+`deploy/app/` cannot create RBAC, cluster-wide objects or pods elsewhere, nor drop the
+namespace's Pod Security or digest-only labels. `flux-system` enforces Pod Security
+`restricted` and digest-only images too. There is no `flux bootstrap` and no deploy key:
+Flux only reads a public repository.
 
-`verify-digest` renders all four trees: `deploy/app` may run only this repository's
-attested image, `deploy/policy` no workloads, `deploy/flux-system` only the Flux
+`verify-digest` renders all six trees: `deploy/app` may run only this repository's
+attested image, `deploy/db` only the official `postgres` image by digest and no Secret,
+`deploy/policy` and `deploy/alerts` no workloads, `deploy/flux-system` only the Flux
 controllers from `ghcr.io/fluxcd`, `deploy/monitoring` the chart and every image in
 its values by digest.
 
-On first boot the node downloads `main` and runs `tools/flux-install.sh`; from then on
-the cluster follows git, so a new node converges with no manual `kubectl`. The
-`gitops` workflow runs the same script in kind on every change to `deploy/`, points
-Flux at the commit under test, and checks that the policy, the app and monitoring come
-up from git alone, with the image digest from git.
+On first boot the node downloads the commit of the session run and runs
+`tools/flux-install.sh`; from then on the cluster follows `main`, so a new node converges
+with no manual `kubectl`. The `gitops` workflow runs the same script in kind on every pull
+request, points Flux at the commit under test, and checks that the policy, the app,
+PostgreSQL, monitoring and the alerts come up from git, with the image digest from git. Not
+in git are the Secrets for Grafana and PostgreSQL: `user_data` creates them on the node, the
+job creates its own.
 
 To upgrade Flux: export again with the new CLI (verify its checksum), update the three
 image digests, open a pull request.
@@ -190,8 +205,8 @@ the namespaces are selected by the digest-only policy, so an unpinned image is r
 - k3s runs etcd, the scheduler, the controller manager and kube-proxy inside its own
   binary, so those targets and their alerts are off. The default `TargetDown` alert is
   off too; `deploy/alerts` replaces it (see Alerts below).
-- Alertmanager has no receiver yet (decision D1): alerts are read from its API
-  (`tools/drill.py`) or its UI. Brief 4 adds a receiver.
+- Alertmanager has no receiver (PLAN.md, O1), so nobody is notified. Alerts are read from
+  Prometheus (the evidence profile `alerts`) or in Grafana.
 - node-exporter's textfile collector reads `*.prom` files from
   `/var/lib/node_exporter/textfile` on the node (created by `user_data`, root only),
   mounted read-only at `/host/textfile`.
@@ -493,8 +508,8 @@ What the runs show (2026-12-18 and 2026-12-21):
 
 One node is one point of backup, and the alert runs on that node too, so a dead node raises
 none. A restore cannot go to a moment between two dumps (no point-in-time recovery).
-Dumps exist only while a session runs, for at most 7 days. What production would do instead
-is in ADR 0004.
+Dumps are made only while a session runs and are kept for about 7 days. What production
+would do instead is in ADR 0004.
 
 ## Deploying a new image (owner)
 
@@ -515,8 +530,9 @@ on the pull request. After the merge, Flux deploys the digest. A rollback is
 Measured on the real node ([docs/acceptance.md](docs/acceptance.md)): a merged digest
 change ran in the cluster after 96 s, and its `git revert` after 75 s.
 
-Pods in namespaces labelled `policy/digest-only=true` (namespace `app`) are rejected by
-`deploy/policy/` unless every image is pinned with `@sha256:`.
+Pods in namespaces labelled `policy/digest-only=true` (`app`, `db`, `monitoring`,
+`monitoring-node`, `flux-system`) are rejected by `deploy/policy/` unless every image is
+pinned with `@sha256:`.
 
 ## Security review
 
@@ -530,8 +546,8 @@ e-mail addresses): the `pre-commit` hook on every local commit, and the `secrets
 workflow over the whole history on every pull request and push to `main` (also for
 commits made without the hook). On pull requests it uses the rules from `main`, fails
 on a `.gitleaksignore` and ignores `gitleaks:allow` comments; a change to the workflow
-itself still needs the owner's review. Its job `gitleaks` is to become a required check in the
-ruleset (owner's step, after its first run on `main`).
+itself still needs the owner's review. Its job `gitleaks` is a required check in the
+ruleset.
 
 The bootstrap state stays local and gitignored. Keep `terraform.tfstate` somewhere safe,
 or re-import if lost.

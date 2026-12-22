@@ -7,7 +7,8 @@ is Brief 2's record.)
 
 Conventions for the commands: bash in WSL, from `/mnt/c/pokusy/project44`. `$BACKUP_BUCKET`,
 `$TF_STATE_BUCKET` and `$NODE_ROLE_ARN` are set in the owner's shell only; their values contain
-the account ID and are never committed or pasted into a pull request. "As `claude-ro`" means
+the account ID and are never committed or pasted into a pull request. An error message of the
+AWS CLI can hold them too: mask it before you paste it anywhere. "As `claude-ro`" means
 the read-only `default` profile.
 
 ## From the brief
@@ -39,52 +40,107 @@ the read-only `default` profile.
   - Check: in each run's `results/evidence/<run>/poll-firing.jsonl` no alert other than
     `BackupTooOld` becomes active.
 
-- [ ] **`BackupTooOld` in `deploy/alerts/rules.yaml`, `runbooks/restore-db.md` and
-  `runbooks/backup-too-old.md` are in `main`.**
+- [x] **`BackupTooOld` in `deploy/alerts/rules.yaml`, `runbooks/restore-db.md` and
+  `runbooks/backup-too-old.md` are in `main`.** Seen 2026-12-22: all three files and one
+  `BackupTooOld` rule are in `main` at 5996cbb; the `monitoring` workflow is green on `main`
+  (run 50804206308 at 9b9e243, and `deploy/alerts`, `deploy/monitoring`, `runbooks` and
+  `tests/alerts` have not changed since).
   - Check: `git fetch origin && for f in deploy/alerts/rules.yaml runbooks/restore-db.md runbooks/backup-too-old.md; do git cat-file -e "origin/main:$f" && echo "ok $f"; done`
     and `git show origin/main:deploy/alerts/rules.yaml | grep -c 'alert: BackupTooOld'` prints 1.
   - Check: the `monitoring` workflow is green on `main` (it requires every `runbook_url` in
     `deploy/alerts/` to point to an existing runbook and runs the promtool tests).
 
-- [ ] **No current object in the bucket is older than 7 days (plus S3's documented delay of
-  up to 24 h), and `backup-audit.yml` checks the same.**
+- [ ] **No current object in the bucket is older than 7 days (plus S3's delay, with 24 h
+  allowed for it), and `backup-audit.yml` checks the same.**
+  - So far (2026-12-22): the oldest of 140 objects is 4 days old (2026-12-18 14:07 UTC), and
+    the audit is green (run 50307458318 by hand on 2026-12-18, run 50805937384 on schedule on
+    2026-12-21). That does not show the lifecycle at work: nothing was old enough to expire.
+  - S3 rounds the 7 days up to the next midnight UTC, so the first dumps expire on 2026-12-26
+    at 00:00. It removes them some time after that and documents no upper limit, so an audit
+    that fails only on the age can mean that S3 is late: look again before changing anything.
+  - To close it: the scheduled audit of Monday 2026-12-28 is green, or the check below, made
+    that day, lists times from 2026-12-21 (those expire on 2026-12-29) and none from 2026-12-18.
   - Check (as `claude-ro`, prints times only):
     `aws s3api list-objects-v2 --bucket "$BACKUP_BUCKET" --prefix postgres/ --query 'Contents[].LastModified' --output text`
     shows nothing older than 8 days.
   - Check: `gh workflow run backup-audit.yml` (owner), then `gh run list --workflow backup-audit.yml --limit 3`
     shows a green run; its log is only pass lines.
 
-- [ ] **No database password in git, the state, or workflow logs.**
+- [ ] **No database password in git, the state, or workflow logs.** Seen 2026-12-22 for git,
+  the history and the logs; the state is open (owner).
   - Git: `git log -p --all -S POSTGRES_PASSWORD -- . ':!PLAN.md' ':!*.md'` shows only
-    `secretKeyRef` references, never a value.
+    references, never a value: `secretKeyRef`, `--from-file` from a temporary file, the CI
+    test that reads its own kind Secret, and the gitleaks rule. Seen.
   - History: `gitleaks git --config .gitleaks.toml --redact --no-banner .` (WSL) reports no leaks, and the
-    `secrets-scan` workflow is green on `main`.
-  - State (owner, as the admin profile): `terraform -chdir=infra show -no-color | grep -ci -e POSTGRES_PASSWORD -e postgres-auth`
-    and the same for `infra/bootstrap` print `0`.
-  - Logs: `grep -rniE 'kubeconfig|k3s\.yaml' .github/workflows` finds no step that uses a
-    kubeconfig, and `gitops.yml` never prints its kind Secret (read the run's log of
-    the job once).
+    `secrets-scan` workflow is green on `main`. Seen: 41 commits, no leaks; green at 5996cbb.
+  - State (owner, as the admin profile, with the node off). Each of the two commands prints
+    exactly two lines, `1 check_results` and `1 terraform_version`. These are the last key of
+    a state and one of the first, so they show that the whole state was read; any other line
+    is a finding:
+
+    ```bash
+    names='terraform_version|check_results|password|postgres-auth'
+    aws s3 cp "s3://${TF_STATE_BUCKET:?}/infra/terraform.tfstate" - | grep -oiE "$names" | sort | uniq -c
+    grep -oiE "$names" infra/bootstrap/terraform.tfstate | sort | uniq -c
+    ```
+
+    While a node runs, the state can also hold the text of `user_data`, which names the Secret
+    but holds no value: the node generates the password.
+  - Logs: `grep -rniE 'kubeconfig|k3s\.yaml' .github/workflows` finds only `gitops.yml`: the
+    check that forbids the k3s config in the node scripts, and the kubeconfig of the job's own
+    kind cluster. `gitops.yml` and `app.yml` never print the Secret of their kind cluster:
+    the logs of runs 50804206377 and 51091075667 hold no value in the form of that password
+    (44 characters of base64). Seen.
 
 ## Additional checks
 
 - [x] **`restore` run twice: same checksum, exit 0 both times.** Seen 2026-12-18: after
   run 2, the owner ran the SSM step `restore` again with run 2's `disaster_at` as `Before`
-  (status `Success`); `restored` showed the same `checksum_after` as run 2 and a
-  `pre_restore` record with a second key under `postgres/pre-restore/`. That second restore
-  was run by hand, so it has no record in `results/`.
+  (status `Success`); `restored` showed the same `checksum_after` as run 2, and a
+  `pre_restore` record with the first key under `postgres/pre-restore/` (runs 1 and 2 had
+  nothing to save, because `inject` had dropped the database). That second restore was run by
+  hand, so it has no record in `results/`; its object `app-20261218T145013Z` was in the
+  bucket on 2026-12-22.
   - File: the `restore-db` run's `notes` and the `backup` evidence in `results/evidence/<run>/`.
   - Check: the second `restore` on the warm node shows the same `checksum_after`, and the
-    `backup` profile lists a second object under `postgres/pre-restore/`.
+    section `run-log` of the `backup` profile has a `pre_restore` record with a key under
+    `postgres/pre-restore/` (its section `objects` lists only `postgres/app/`).
 
-- [ ] **`iam simulate-principal-policy` for `project44-node`: `s3:DeleteObject` denied,
-  `s3:PutObject` outside `postgres/` denied, nothing on the state bucket.**
-  - Check (as `claude-ro` if it may run the simulator, otherwise the owner):
-    `aws iam simulate-principal-policy --policy-source-arn "$NODE_ROLE_ARN" --action-names s3:DeleteObject s3:PutObject s3:GetObject --resource-arns "arn:aws:s3:::$BACKUP_BUCKET/postgres/app/x" "arn:aws:s3:::$BACKUP_BUCKET/other/x" "arn:aws:s3:::$TF_STATE_BUCKET/x" --query 'EvaluationResults[].[EvalActionName,EvalResourceName,EvalDecision]' --output text`
-    (mask the account ID and bucket names before pasting the output anywhere).
+- [x] **`iam simulate-principal-policy` for `project44-node`: `s3:DeleteObject` denied,
+  `s3:PutObject` outside `postgres/` denied, nothing on the state bucket.** Seen 2026-12-22,
+  as `claude-ro`:
+
+  | Resource | Put, get | Delete (object, version) |
+  |---|---|---|
+  | `postgres/app/x` and `postgres/pre-restore/x` in the backup bucket | allowed | explicit deny |
+  | `other/x` in the backup bucket | implicit deny | explicit deny |
+  | the state object in the state bucket | implicit deny | implicit deny |
+
+  - Check (as `claude-ro`), one resource per call:
+
+    ```bash
+    aws s3api head-bucket --bucket "${TF_STATE_BUCKET:?}" > /dev/null && echo "the state bucket exists"
+    for r in "${BACKUP_BUCKET:?}/postgres/app/x" "$BACKUP_BUCKET/postgres/pre-restore/x" \
+             "$BACKUP_BUCKET/other/x" "$TF_STATE_BUCKET/infra/terraform.tfstate"; do
+      echo "== ${r#*/}"
+      aws iam simulate-principal-policy --policy-source-arn "${NODE_ROLE_ARN:?}" \
+        --context-entries ContextKeyName=aws:RequestedRegion,ContextKeyValues=eu-north-1,ContextKeyType=string \
+        --action-names s3:PutObject s3:GetObject s3:DeleteObject s3:DeleteObjectVersion \
+        --resource-arns "arn:aws:s3:::$r" \
+        --query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output text
+    done
+    ```
+
+    The first line matters: the simulator answers `implicitDeny` for a misspelled bucket too.
+    Without the region it answers `explicitDeny` to everything, the allowed upload included,
+    because it also applies the account's service control policy, which allows only
+    `eu-north-1`. Such an answer says nothing about the node's role.
   - Also: `aws iam get-role-policy --role-name project44-node --policy-name backup-objects`
     has no `Delete` allow.
 
-- [ ] **`terraform test` in `infra/bootstrap` passes.**
+- [x] **`terraform test` in `infra/bootstrap` passes.** Seen: `12 passed, 0 failed` in the
+  job `validate` of the `infra` workflow on `main` (run 50150493638 at be91088, 2026-12-17);
+  `infra/` has not changed since.
   - Check (WSL): `terraform -chdir=infra/bootstrap init -backend=false && terraform -chdir=infra/bootstrap test`
     reports every run as pass. The `infra` workflow runs the same tests in its job
     `validate` on every pull request that changes `infra/`.
