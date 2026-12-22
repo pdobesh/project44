@@ -4,16 +4,16 @@ PostgreSQL in the k3s cluster, backed up every 5 minutes from the node to S3, re
 script whose result is measured (RTO and RPO), and an alert that catches a backup job which
 stops silently.
 
-Status (2026-12-22): **built, drilled and measured; four acceptance items are open.** The
+Status (2026-12-22): **built, drilled and measured; two acceptance items are open.** The
 bootstrap is applied, the GitHub settings and secrets are in place, and `backup-audit` is
 green. `restore-db` runs 1, 2 and 5 and both `silent-stop` runs pass. `restore-db` run 3
 failed on a fresh node and led to a fix; run 4 failed the same way, because it was made
 before the fix was merged
 ([drills/restore-db/README.md](drills/restore-db/README.md)). Still open: the first expired
-dumps (due 2026-12-26), and three steps of the owner: the password check of the Terraform
-states, the understanding check, and the date to empty and delete the backup bucket. The
-evidence for every item is in [docs/acceptance-brief4.md](docs/acceptance-brief4.md). The
-dated paragraphs below are history.
+dumps (due 2026-12-26; the next scheduled audit is on 2026-12-28) and the owner's
+understanding check. The evidence for every item is in
+[docs/acceptance-brief4.md](docs/acceptance-brief4.md). The dated paragraphs below are
+history.
 
 Status (2026-12-17): **code complete.** Phases 1–8 are merged to `main` (public repository
 `pdobesh/project44`), CI is green, and the GitHub settings (ruleset `protect-main`,
@@ -165,8 +165,10 @@ Claude does not do these unless the owner asks.
 - **Phase 6:** read `node/restore.sh` line by line before the first run; run `restore-db`
   three times.
 - **Phase 7:** run `silent-stop` twice.
-- **End of the brief:** understanding check (section 11); decide when to empty and delete the
-  backup bucket (before the account closes).
+- **End of the brief:** understanding check (section 11).
+- **When Brief 5 is done, by 2027-04-30 at the latest** (decided 2026-12-22): empty and delete
+  the backup bucket. What to do before and after it is in
+  [docs/acceptance-brief4.md](docs/acceptance-brief4.md).
 
 ---
 
