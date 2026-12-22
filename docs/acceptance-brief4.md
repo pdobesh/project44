@@ -66,8 +66,8 @@ the read-only `default` profile.
   - Check: `gh workflow run backup-audit.yml` (owner), then `gh run list --workflow backup-audit.yml --limit 3`
     shows a green run; its log is only pass lines.
 
-- [ ] **No database password in git, the state, or workflow logs.** Seen 2026-12-22 for git,
-  the history and the logs; the state is open (owner).
+- [x] **No database password in git, the state, or workflow logs.** Seen 2026-12-22 for git,
+  the history and the logs, and on the same day by the owner for both states.
   - Git: `git log -p --all -S POSTGRES_PASSWORD -- . ':!PLAN.md' ':!*.md'` shows only
     references, never a value: `secretKeyRef`, `--from-file` from a temporary file, the CI
     test that reads its own kind Secret, and the gitleaks rule. Seen.
@@ -83,6 +83,9 @@ the read-only `default` profile.
     aws s3 cp "s3://${TF_STATE_BUCKET:?}/infra/terraform.tfstate" - | grep -oiE "$names" | sort | uniq -c
     grep -oiE "$names" infra/bootstrap/terraform.tfstate | sort | uniq -c
     ```
+
+    Seen: both states printed exactly these two lines. No node was running; the last session
+    run before the check was the `stop` of 2026-12-21 (run 50831057726).
 
     While a node runs, the state can also hold the text of `user_data`, which names the Secret
     but holds no value: the node generates the password.
@@ -171,5 +174,11 @@ the read-only `default` profile.
   2026-12-18 after the bootstrap, verdict PASS.
 - [ ] The understanding check ([understanding-check.md](understanding-check.md)) has been
   done by the owner.
-- [ ] Owner decision recorded: when to empty and delete the backup bucket (before the
-  account closes; the Free plan ends 2027-05-09 at the latest).
+- [x] Owner decision recorded: when to empty and delete the backup bucket. Decided 2026-12-22:
+  when Brief 5 is done, and by **2027-04-30** at the latest. The Free plan ends 2027-05-09 at
+  the latest, so nine days are left if something goes wrong.
+  - Only the owner can do it: the bucket policy denies deletes to everyone else.
+  - Before that, turn off the weekly audit (`gh workflow disable backup-audit`): without the
+    bucket it fails every Monday.
+  - After that, start no more sessions: anyone can claim the name of a deleted bucket, and the
+    node would send its dumps there.
