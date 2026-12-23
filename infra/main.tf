@@ -50,7 +50,12 @@ resource "aws_instance" "node" {
     delete_on_termination = true
   }
 
-  tags = { Name = "${var.project}-node" }
+  tags = {
+    Name = "${var.project}-node"
+    # The triage agent of project47 may read this node: its live tool sends the read-only SSM
+    # document rl-evidence to nodes with this tag only.
+    RlLiveTarget = "true"
+  }
 
   lifecycle {
     # A newer AMI alone should not replace a running node; replacements pick it up.
